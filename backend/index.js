@@ -339,6 +339,66 @@ app.get('/api/letan/checkin-history', async (req, res) => {
     }
 });
 
+// ==================== NGHIỆP VỤ HỘI VIÊN ====================
+
+// 12. Lấy thông tin tổng quan của Hội viên (Thẻ Online + Lịch sử Hóa đơn + Lịch sử Check-in)
+app.get('/api/hoivien/tongquan/:maND', async (req, res) => {
+    try {
+        const maND = parseInt(req.params.maND, 10);
+        if (isNaN(maND)) {
+            return res.status(400).json({ message: 'Mã người dùng không hợp lệ!' });
+        }
+
+        const pool = await poolPromise;
+
+        // 1) Lấy thông tin thẻ hội viên mới nhất của tài khoản này
+        const cardRes = await pool.request()
+            .input('MaND', sql.Int, maND)
+            .query(`
+                SELECT TOP 1 MaThe, NgayKichHoat, NgayHetHan,
+                       CASE
+                           WHEN NgayHetHan < CAST(GETDATE() AS DATE) THEN N'Hết hạn'
+                           ELSE N'Còn hạn'
+                       END AS TrangThaiThucTe,
+                       DATEDIFF(DAY, CAST(GETDATE() AS DATE), NgayHetHan) AS SoNgayConLai
+                FROM TheHoiVien
+                WHERE MaND = @MaND
+                ORDER BY MaThe DESC
+            `);
+
+        // 2) Lấy lịch sử hóa đơn đã mua (kết nối với DanhMucGoiTap để hiện tên gói)
+        const invoiceRes = await pool.request()
+            .input('MaND', sql.Int, maND)
+            .query(`
+                SELECT hd.MaHoaDon, gt.TenGoi, gt.ThoiHanThang,
+                       hd.NgayMua, hd.TongTien, hd.PhuongThucThanhToan
+                FROM HoaDonDangKy hd
+                JOIN DanhMucGoiTap gt ON hd.MaGoi = gt.MaGoi
+                WHERE hd.MaND_Mua = @MaND
+                ORDER BY hd.MaHoaDon DESC
+            `);
+
+        // 3) Lấy lịch sử Check-in / Check-out của hội viên này
+        const checkinRes = await pool.request()
+            .input('MaND', sql.Int, maND)
+            .query(`
+                SELECT TOP 20 ls.MaCheckIn, ls.MaThe, ls.ThoiGianVao, ls.ThoiGianRa
+                FROM LichSuCheckIn ls
+                JOIN TheHoiVien t ON ls.MaThe = t.MaThe
+                WHERE t.MaND = @MaND
+                ORDER BY ls.MaCheckIn DESC
+            `);
+
+        res.json({
+            card: cardRes.recordset[0] || null,
+            invoices: invoiceRes.recordset,
+            checkins: checkinRes.recordset
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 const PORT = process.env.PORT || 5000;
 app.get('/', (req, res) => {
   res.json({ status: 'OK', message: 'Gym Atony API is running!' });

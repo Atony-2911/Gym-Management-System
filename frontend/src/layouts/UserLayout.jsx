@@ -33,7 +33,14 @@ export default function UserLayout() {
               Quầy Lễ tân
             </Link>
           )}
-
+          
+          {/* Hiện link Thẻ & Lịch sử cho Hội viên */}
+          {user && user.VaiTro === 'HoiVien' && (
+            <Link to="/hoivien" style={{ color: '#facc15', textDecoration: 'none', fontWeight: 'bold' }}>
+              Thẻ & Lịch sử
+            </Link>
+          )}
+          
           {user ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <span style={{ color: '#cbd5e1', fontSize: '14px' }}>

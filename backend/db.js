@@ -6,8 +6,10 @@ const config = {
     password: process.env.DB_PASSWORD,
     server: process.env.DB_SERVER,
     database: process.env.DB_DATABASE,
+    connectionTimeout: 30000,
+    requestTimeout: 30000,
     options: {
-        encrypt: false, // Dùng false cho local, khi lên Cloud sẽ đổi nếu cần
+        encrypt: false,
         trustServerCertificate: true
     }
 };

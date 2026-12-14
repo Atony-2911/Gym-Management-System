@@ -6,6 +6,7 @@ import AdminPackages from './pages/AdminPackages';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import LeTanPage from './pages/LeTanPage';
+import HoiVienPage from './pages/HoiVienPage';
 
 export default function App() {
   return (
@@ -16,6 +17,7 @@ export default function App() {
           <Route path="login" element={<Login />} />
           <Route path="register" element={<Register />} />
           <Route path="letan" element={<LeTanPage />} />
+          <Route path="hoivien" element={<HoiVienPage />} />
         </Route>
 
         <Route path="/admin" element={<AdminLayout />}>
