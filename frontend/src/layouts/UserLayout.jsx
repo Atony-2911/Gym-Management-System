@@ -1,13 +1,61 @@
 import { Link, Outlet } from 'react-router-dom';
 
 export default function UserLayout() {
+  // Đọc thông tin người dùng đã lưu lúc đăng nhập
+  const userStr = localStorage.getItem('user');
+  const user = userStr ? JSON.parse(userStr) : null;
+
+  const handleLogout = () => {
+    localStorage.removeItem('user');
+    window.location.href = '/login';
+  };
+
   return (
     <div style={{ fontFamily: 'Arial, sans-serif', minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
-      <header style={{ background: '#1e293b', color: '#fff', padding: '15px 30px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <header style={{ background: '#1e293b', color: '#fff', padding: '15px 30px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <h2 style={{ margin: 0 }}>GYM FITNESS CENTER</h2>
-        <nav style={{ display: 'flex', gap: '20px' }}>
-          <Link to="/" style={{ color: '#fff', textDecoration: 'none', fontWeight: 'bold' }}>Trang chủ (Gói tập)</Link>
-          <Link to="/admin" style={{ color: '#38bdf8', textDecoration: 'none', fontWeight: 'bold' }}>Vào trang Admin →</Link>
+
+        <nav style={{ display: 'flex', gap: '20px', alignItems: 'center' }}>
+          <Link to="/" style={{ color: '#fff', textDecoration: 'none', fontWeight: 'bold' }}>
+            Trang chủ (Gói tập)
+          </Link>
+
+          {/* Chỉ hiện link Admin nếu đang đăng nhập đúng vai trò Admin */}
+          {user && user.VaiTro === 'Admin' && (
+            <Link to="/admin" style={{ color: '#38bdf8', textDecoration: 'none', fontWeight: 'bold' }}>
+              Vào trang Admin →
+            </Link>
+          )}
+          
+          {/* Hiện link Quầy Lễ tân cho Lễ tân (và Admin để tiện quản lý) */}
+          {user && (user.VaiTro === 'LeTan' || user.VaiTro === 'Admin') && (
+            <Link to="/letan" style={{ color: '#4ade80', textDecoration: 'none', fontWeight: 'bold' }}>
+              Quầy Lễ tân
+            </Link>
+          )}
+
+          {user ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <span style={{ color: '#cbd5e1', fontSize: '14px' }}>
+                Xin chào, <strong style={{ color: '#fff' }}>{user.HoTen}</strong> ({user.VaiTro})
+              </span>
+              <button
+                onClick={handleLogout}
+                style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}
+              >
+                Đăng xuất
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+              <Link to="/login" style={{ color: '#38bdf8', textDecoration: 'none', fontWeight: 'bold' }}>
+                Đăng nhập
+              </Link>
+              <Link to="/register" style={{ background: '#2563eb', color: '#fff', textDecoration: 'none', padding: '6px 12px', borderRadius: '6px', fontWeight: 'bold' }}>
+                Đăng ký
+              </Link>
+            </div>
+          )}
         </nav>
       </header>
 
