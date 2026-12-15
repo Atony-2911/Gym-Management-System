@@ -25,14 +25,12 @@ function QrScannerBox({ onScan, onClose }) {
 
     scanner.render(
       (decodedText) => {
-        if (daQuet) return; // Chặn quét lặp liên tiếp gây Check-in rồi Check-out ngay lập tức
+        if (daQuet) return;
         daQuet = true;
         scanner.clear().catch(() => {});
         onScanRef.current(decodedText);
       },
-      () => {
-        // Bỏ qua khung hình chưa có mã QR
-      }
+      () => {}
     );
 
     return () => {
@@ -65,13 +63,13 @@ export default function LeTanPage() {
   const [activeTab, setActiveTab] = useState('checkin');
   const [reload, setReload] = useState(0);
 
-  // State cho Check-in / Check-out + Camera QR
+  // Tab 1: Check-in / Check-out Hội viên + Camera QR
   const [maTheInput, setMaTheInput] = useState('');
   const [checkInMsg, setCheckInMsg] = useState(null);
   const [history, setHistory] = useState([]);
   const [showScanner, setShowScanner] = useState(false);
 
-  // State cho Lập hóa đơn
+  // Tab 2: Lập hóa đơn Hội viên
   const [members, setMembers] = useState([]);
   const [packages, setPackages] = useState([]);
   const [selectedMember, setSelectedMember] = useState('');
@@ -79,12 +77,18 @@ export default function LeTanPage() {
   const [paymentMethod, setPaymentMethod] = useState('Tiền mặt');
   const [invoiceMsg, setInvoiceMsg] = useState('');
 
-  // State cho Tìm kiếm Thẻ hội viên
+  // Tab 3: Tìm kiếm Thẻ hội viên
   const [cards, setCards] = useState([]);
   const [cardKeyword, setCardKeyword] = useState('');
   const [cardSearchQuery, setCardSearchQuery] = useState('');
 
-  // Tải dữ liệu hội viên, gói tập và lịch sử check-in
+  // Tab 4: Khách vãng lai (Vé ngày 1 chạm)
+  const [dayTicket, setDayTicket] = useState(null);
+  const [walkIns, setWalkIns] = useState([]);
+  const [walkInStats, setWalkInStats] = useState({ SoLuotHomNay: 0, DoanhThuHomNay: 0, DangTap: 0 });
+  const [guestPayment, setGuestPayment] = useState('Tiền mặt');
+  const [walkInMsg, setWalkInMsg] = useState(null);
+
   useEffect(() => {
     if (!isAllowed) return;
 
@@ -102,9 +106,17 @@ export default function LeTanPage() {
       .then((res) => res.json())
       .then((data) => setHistory(Array.isArray(data) ? data : []))
       .catch((err) => console.error(err));
+
+    fetch(`${API_URL}/api/letan/vanglai`)
+      .then((res) => res.json())
+      .then((data) => {
+        setDayTicket(data.ticket || null);
+        setWalkIns(Array.isArray(data.list) ? data.list : []);
+        if (data.stats) setWalkInStats(data.stats);
+      })
+      .catch((err) => console.error(err));
   }, [isAllowed, reload]);
 
-  // Tải & tìm kiếm danh sách Thẻ hội viên
   useEffect(() => {
     if (!isAllowed) return;
 
@@ -118,12 +130,10 @@ export default function LeTanPage() {
       .catch((err) => console.error(err));
   }, [isAllowed, cardSearchQuery, reload]);
 
-  // Chặn người không phải Lễ tân hoặc Admin
   if (!isAllowed) {
     return <Navigate to="/login" replace />;
   }
 
-  // Hàm gọi API Check-in / Check-out (dùng chung cho cả nhập tay và quét Camera QR)
   const submitCheckIn = async (maTheValue) => {
     setCheckInMsg(null);
     try {
@@ -143,21 +153,18 @@ export default function LeTanPage() {
     }
   };
 
-  // Xử lý khi nhập tay và bấm Xác nhận
   const handleCheckInOut = (e) => {
     e.preventDefault();
     submitCheckIn(maTheInput);
   };
 
-  // Xử lý khi Camera đọc được mã QR
   const handleQrScanned = (decodedText) => {
     const cleanCode = decodedText.trim();
-    setShowScanner(false); // Tự tắt camera ngay sau khi quét xong 1 lượt
+    setShowScanner(false);
     setMaTheInput(cleanCode);
     submitCheckIn(cleanCode);
   };
 
-  // Xử lý Lập hóa đơn & Gia hạn
   const handleCreateInvoice = async (e) => {
     e.preventDefault();
     setInvoiceMsg('');
@@ -183,9 +190,43 @@ export default function LeTanPage() {
     }
   };
 
+  const handleSellDayPass = async () => {
+    setWalkInMsg(null);
+    try {
+      const res = await fetch(`${API_URL}/api/letan/vanglai`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ PhuongThucThanhToan: guestPayment }),
+      });
+      const data = await res.json();
+      setWalkInMsg({ ok: res.ok, text: data.message || data.error });
+      if (res.ok) setReload((r) => r + 1);
+    } catch {
+      setWalkInMsg({ ok: false, text: 'Lỗi kết nối máy chủ!' });
+    }
+  };
+
+  const handleWalkInCheckOut = async (maCheckIn) => {
+    setWalkInMsg(null);
+    try {
+      const res = await fetch(`${API_URL}/api/letan/vanglai/checkout/${maCheckIn}`, {
+        method: 'PUT',
+      });
+      const data = await res.json();
+      setWalkInMsg({ ok: res.ok, text: data.message || data.error });
+      if (res.ok) setReload((r) => r + 1);
+    } catch {
+      setWalkInMsg({ ok: false, text: 'Lỗi kết nối máy chủ!' });
+    }
+  };
+
   const formatDate = (dateStr) => {
     if (!dateStr) return '---';
-    return new Date(dateStr).toLocaleDateString('vi-VN');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      const [y, m, d] = dateStr.split('-');
+      return `${d}/${m}/${y}`;
+    }
+    return new Date(dateStr).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
   };
 
   const formatDateTime = (dateStr) => {
@@ -193,42 +234,40 @@ export default function LeTanPage() {
     return new Date(dateStr).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
   };
 
+  const switchTab = (tabName) => {
+    if (tabName !== 'checkin') setShowScanner(false);
+    setActiveTab(tabName);
+  };
+
+  // Chỉ hiện các gói theo tháng (ThoiHanThang > 0) khi lập hóa đơn cho hội viên
+  const monthlyPackages = packages.filter((p) => Number(p.ThoiHanThang) > 0);
+
   return (
     <div>
       <h1>Quầy Lễ tân — Quản lý tại trung tâm</h1>
 
-      {/* Thanh chuyển 3 tab chức năng */}
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '24px', borderBottom: '2px solid #e2e8f0', paddingBottom: '12px' }}>
-        <button onClick={() => setActiveTab('checkin')} style={tabBtnStyle(activeTab === 'checkin')}>
-          1. Check-in / Check-out (Quét mã thẻ)
+      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '24px', borderBottom: '2px solid #e2e8f0', paddingBottom: '12px' }}>
+        <button onClick={() => switchTab('checkin')} style={tabBtnStyle(activeTab === 'checkin')}>
+          1. Check-in / Check-out (Quét QR)
         </button>
-        <button
-          onClick={() => {
-            setShowScanner(false);
-            setActiveTab('hoadon');
-          }}
-          style={tabBtnStyle(activeTab === 'hoadon')}
-        >
-          2. Lập Hóa đơn & Gia hạn thẻ
+        <button onClick={() => switchTab('hoadon')} style={tabBtnStyle(activeTab === 'hoadon')}>
+          2. Lập Hóa đơn & Gia hạn
         </button>
-        <button
-          onClick={() => {
-            setShowScanner(false);
-            setActiveTab('the');
-          }}
-          style={tabBtnStyle(activeTab === 'the')}
-        >
+        <button onClick={() => switchTab('the')} style={tabBtnStyle(activeTab === 'the')}>
           3. Tìm kiếm Thẻ hội viên
+        </button>
+        <button onClick={() => switchTab('vanglai')} style={tabBtnStyle(activeTab === 'vanglai')}>
+          4. Khách vãng lai (Vé ngày)
         </button>
       </div>
 
-      {/* TAB 1: CHECK-IN / CHECK-OUT */}
+      {/* TAB 1: CHECK-IN / CHECK-OUT HỘI VIÊN */}
       {activeTab === 'checkin' && (
         <div>
           <div style={cardStyle}>
             <h3 style={{ marginTop: 0 }}>Quét mã QR / Nhập Mã thẻ hội viên</h3>
-            <p style={{ color: '#475569', fontSize: '14px' }}>
-              Có thể nhập trực tiếp Mã thẻ, dùng máy quét QR tại quầy, hoặc bấm nút mở Camera bên dưới để quét mã QR thẻ Online.
+            <p style={{ color: '#475569', fontSize: '14px', marginBottom: '12px' }}>
+              Có thể nhập trực tiếp Mã thẻ, dùng máy quét QR tại quầy, hoặc mở Camera để quét mã QR thẻ Online.
             </p>
 
             <form onSubmit={handleCheckInOut} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -258,7 +297,6 @@ export default function LeTanPage() {
               </button>
             </form>
 
-            {/* Khung Camera quét QR */}
             {showScanner && (
               <QrScannerBox
                 onScan={handleQrScanned}
@@ -282,31 +320,33 @@ export default function LeTanPage() {
             )}
           </div>
 
-          <h3 style={{ marginTop: '24px' }}>Lịch sử Ra / Vào gần nhất</h3>
-          <table style={tableStyle}>
-            <thead>
-              <tr style={{ background: '#f1f5f9' }}>
-                <th style={thTdStyle}>Mã lượt</th>
-                <th style={thTdStyle}>Mã thẻ</th>
-                <th style={thTdStyle}>Hội viên</th>
-                <th style={thTdStyle}>Thời gian vào</th>
-                <th style={thTdStyle}>Thời gian ra</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.map((item) => (
-                <tr key={item.MaCheckIn}>
-                  <td style={thTdStyle}>#{item.MaCheckIn}</td>
-                  <td style={thTdStyle}><strong>#{item.MaThe}</strong></td>
-                  <td style={thTdStyle}>{item.HoTen}</td>
-                  <td style={thTdStyle}>{formatDateTime(item.ThoiGianVao)}</td>
-                  <td style={{ ...thTdStyle, color: item.ThoiGianRa ? '#0f172a' : '#16a34a', fontWeight: item.ThoiGianRa ? 'normal' : 'bold' }}>
-                    {formatDateTime(item.ThoiGianRa)}
-                  </td>
+          <h3 style={{ marginTop: '24px' }}>Lịch sử Ra / Vào gần nhất (Hội viên)</h3>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={tableStyle}>
+              <thead>
+                <tr style={{ background: '#f1f5f9' }}>
+                  <th style={thTdStyle}>STT</th>
+                  <th style={thTdStyle}>Mã thẻ</th>
+                  <th style={thTdStyle}>Hội viên</th>
+                  <th style={thTdStyle}>Thời gian vào</th>
+                  <th style={thTdStyle}>Thời gian ra</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {history.map((item, idx) => (
+                  <tr key={item.MaCheckIn}>
+                    <td style={thTdStyle}>{idx + 1}</td>
+                    <td style={thTdStyle}><strong>#{item.MaThe}</strong></td>
+                    <td style={thTdStyle}>{item.HoTen}</td>
+                    <td style={thTdStyle}>{formatDateTime(item.ThoiGianVao)}</td>
+                    <td style={{ ...thTdStyle, color: item.ThoiGianRa ? '#0f172a' : '#16a34a', fontWeight: item.ThoiGianRa ? 'normal' : 'bold' }}>
+                      {formatDateTime(item.ThoiGianRa)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -331,7 +371,7 @@ export default function LeTanPage() {
               <label style={labelStyle}>Chọn Gói tập:</label>
               <select value={selectedPackage} onChange={(e) => setSelectedPackage(e.target.value)} required style={inputStyle}>
                 <option value="">-- Chọn gói tập --</option>
-                {packages.map((p) => (
+                {monthlyPackages.map((p) => (
                   <option key={p.MaGoi} value={p.MaGoi}>
                     {p.TenGoi} ({p.ThoiHanThang} tháng) - {Number(p.GiaTien).toLocaleString('vi-VN')} VNĐ
                   </option>
@@ -366,14 +406,14 @@ export default function LeTanPage() {
               e.preventDefault();
               setCardSearchQuery(cardKeyword.trim());
             }}
-            style={{ display: 'flex', gap: '10px', marginBottom: '20px', maxWidth: '520px' }}
+            style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '20px', maxWidth: '520px' }}
           >
             <input
               type="text"
               placeholder="Tìm theo Mã thẻ, Họ tên hoặc SĐT..."
               value={cardKeyword}
               onChange={(e) => setCardKeyword(e.target.value)}
-              style={inputStyle}
+              style={{ ...inputStyle, flex: 1, minWidth: '220px' }}
             />
             <button type="submit" style={primaryBtnStyle}>Tìm kiếm</button>
             {(cardKeyword || cardSearchQuery) && (
@@ -395,43 +435,164 @@ export default function LeTanPage() {
               Không tìm thấy thẻ hội viên nào khớp với từ khóa &quot;{cardSearchQuery}&quot;.
             </div>
           ) : (
-            <table style={tableStyle}>
-              <thead>
-                <tr style={{ background: '#f1f5f9' }}>
-                  <th style={thTdStyle}>Mã thẻ</th>
-                  <th style={thTdStyle}>Họ tên hội viên</th>
-                  <th style={thTdStyle}>Số điện thoại</th>
-                  <th style={thTdStyle}>Ngày kích hoạt</th>
-                  <th style={thTdStyle}>Ngày hết hạn</th>
-                  <th style={thTdStyle}>Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody>
-                {cards.map((c) => (
-                  <tr key={c.MaThe}>
-                    <td style={thTdStyle}><strong>#{c.MaThe}</strong></td>
-                    <td style={thTdStyle}>{c.HoTen}</td>
-                    <td style={thTdStyle}>{c.SoDienThoai}</td>
-                    <td style={thTdStyle}>{formatDate(c.NgayKichHoat)}</td>
-                    <td style={thTdStyle}>{formatDate(c.NgayHetHan)}</td>
-                    <td style={thTdStyle}>
-                      <span
-                        style={{
-                          padding: '4px 10px',
-                          borderRadius: '12px',
-                          fontSize: '13px',
-                          fontWeight: 'bold',
-                          background: c.TrangThaiThucTe === 'Còn hạn' ? '#dcfce7' : '#fee2e2',
-                          color: c.TrangThaiThucTe === 'Còn hạn' ? '#166534' : '#991b1b',
-                        }}
-                      >
-                        {c.TrangThaiThucTe}
-                      </span>
-                    </td>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={tableStyle}>
+                <thead>
+                  <tr style={{ background: '#f1f5f9' }}>
+                    <th style={thTdStyle}>Mã thẻ</th>
+                    <th style={thTdStyle}>Họ tên hội viên</th>
+                    <th style={thTdStyle}>Số điện thoại</th>
+                    <th style={thTdStyle}>Ngày kích hoạt</th>
+                    <th style={thTdStyle}>Ngày hết hạn</th>
+                    <th style={thTdStyle}>Trạng thái</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {cards.map((c) => (
+                    <tr key={c.MaThe}>
+                      <td style={thTdStyle}><strong>#{c.MaThe}</strong></td>
+                      <td style={thTdStyle}>{c.HoTen}</td>
+                      <td style={thTdStyle}>{c.SoDienThoai}</td>
+                      <td style={thTdStyle}>{formatDate(c.NgayKichHoat)}</td>
+                      <td style={thTdStyle}>{formatDate(c.NgayHetHan)}</td>
+                      <td style={thTdStyle}>
+                        <span
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '12px',
+                            fontSize: '13px',
+                            fontWeight: 'bold',
+                            background: c.TrangThaiThucTe === 'Còn hạn' ? '#dcfce7' : '#fee2e2',
+                            color: c.TrangThaiThucTe === 'Còn hạn' ? '#166534' : '#991b1b',
+                          }}
+                        >
+                          {c.TrangThaiThucTe}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: KHÁCH VÃNG LAI (BÁN VÉ NGÀY 1 CHẠM) */}
+      {activeTab === 'vanglai' && (
+        <div>
+          {/* 3 thẻ thống kê nhanh */}
+          <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', marginBottom: '20px' }}>
+            <div style={{ ...cardStyle, flex: '1 1 180px', borderLeft: '4px solid #2563eb' }}>
+              <div style={{ fontSize: '13px', color: '#64748b' }}>Vé ngày đã bán hôm nay</div>
+              <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#0f172a', marginTop: '4px' }}>
+                {walkInStats.SoLuotHomNay} lượt
+              </div>
+            </div>
+            <div style={{ ...cardStyle, flex: '1 1 180px', borderLeft: '4px solid #f59e0b' }}>
+              <div style={{ fontSize: '13px', color: '#64748b' }}>Khách lẻ đang tập</div>
+              <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#d97706', marginTop: '4px' }}>
+                {walkInStats.DangTap} người
+              </div>
+            </div>
+            <div style={{ ...cardStyle, flex: '1 1 180px', borderLeft: '4px solid #16a34a' }}>
+              <div style={{ fontSize: '13px', color: '#64748b' }}>Doanh thu vé ngày hôm nay</div>
+              <div style={{ fontSize: '24px', fontWeight: 'bold', color: '#16a34a', marginTop: '4px' }}>
+                {Number(walkInStats.DoanhThuHomNay || 0).toLocaleString('vi-VN')} VNĐ
+              </div>
+            </div>
+          </div>
+
+          {/* Khung bán vé ngày 1 chạm */}
+          <div style={cardStyle}>
+            <h3 style={{ marginTop: 0 }}>Bán vé ngày tại quầy (Khách vãng lai)</h3>
+            <p style={{ color: '#475569', fontSize: '14px', marginBottom: '14px' }}>
+              Khách tập lẻ không cần tạo tài khoản. Bấm nút bên dưới để tự động lập hóa đơn vé ngày và ghi nhận giờ vào phòng tập.
+            </p>
+
+            <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <div style={{ padding: '10px 14px', background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '6px' }}>
+                Giá vé hiện tại:{' '}
+                <strong style={{ color: '#dc2626', fontSize: '16px' }}>
+                  {dayTicket ? `${Number(dayTicket.GiaTien).toLocaleString('vi-VN')} VNĐ` : 'Chưa cấu hình'}
+                </strong>
+              </div>
+
+              <select
+                value={guestPayment}
+                onChange={(e) => setGuestPayment(e.target.value)}
+                style={{ ...inputStyle, width: 'auto', minWidth: '150px' }}
+              >
+                <option value="Tiền mặt">Tiền mặt</option>
+                <option value="Chuyển khoản">Chuyển khoản</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={handleSellDayPass}
+                style={{ ...primaryBtnStyle, background: '#16a34a' }}
+              >
+                + Bán vé ngày &amp; Check-in ngay
+              </button>
+            </div>
+
+            {walkInMsg && (
+              <div
+                style={{
+                  marginTop: '14px',
+                  padding: '12px 16px',
+                  borderRadius: '6px',
+                  background: walkInMsg.ok ? '#dcfce7' : '#fee2e2',
+                  color: walkInMsg.ok ? '#166534' : '#991b1b',
+                  fontWeight: 'bold',
+                }}
+              >
+                {walkInMsg.text}
+              </div>
+            )}
+          </div>
+
+          <h3 style={{ marginTop: '24px' }}>Danh sách lượt Khách vãng lai gần nhất</h3>
+          {walkIns.length === 0 ? (
+            <p style={{ color: '#64748b' }}>Chưa có lượt khách vãng lai nào.</p>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={tableStyle}>
+                <thead>
+                  <tr style={{ background: '#f1f5f9' }}>
+                    <th style={thTdStyle}>STT</th>
+                    <th style={thTdStyle}>Đối tượng</th>
+                    <th style={thTdStyle}>Thời gian vào</th>
+                    <th style={thTdStyle}>Thời gian ra</th>
+                    <th style={thTdStyle}>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {walkIns.map((g, idx) => (
+                    <tr key={g.MaCheckIn}>
+                      <td style={thTdStyle}>{idx + 1}</td>
+                      <td style={thTdStyle}><strong>Khách vãng lai (Vé ngày)</strong></td>
+                      <td style={thTdStyle}>{formatDateTime(g.ThoiGianVao)}</td>
+                      <td style={{ ...thTdStyle, color: g.ThoiGianRa ? '#0f172a' : '#16a34a', fontWeight: g.ThoiGianRa ? 'normal' : 'bold' }}>
+                        {formatDateTime(g.ThoiGianRa)}
+                      </td>
+                      <td style={thTdStyle}>
+                        {!g.ThoiGianRa ? (
+                          <button
+                            onClick={() => handleWalkInCheckOut(g.MaCheckIn)}
+                            style={{ background: '#f59e0b', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}
+                          >
+                            Check-out
+                          </button>
+                        ) : (
+                          'Đã về'
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}
@@ -461,6 +622,7 @@ const labelStyle = {
   marginBottom: '6px',
   fontWeight: 'bold',
   color: '#334155',
+  fontSize: '14px',
 };
 
 const inputStyle = {
@@ -470,6 +632,8 @@ const inputStyle = {
   border: '1px solid #cbd5e1',
   fontSize: '14px',
   boxSizing: 'border-box',
+  background: '#fff',
+  color: '#0f172a',
 };
 
 const primaryBtnStyle = {

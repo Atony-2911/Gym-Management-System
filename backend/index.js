@@ -70,7 +70,7 @@ app.put('/api/goitap/:id', async (req, res) => {
     }
 });
 
-// 4. DELETE: Xóa gói tập theo MaGoi (bắt lỗi khóa ngoại nếu đã có hóa đơn)
+// 4. DELETE: Xóa gói tập theo MaGoi
 app.delete('/api/goitap/:id', async (req, res) => {
     try {
         const { id } = req.params;
@@ -81,7 +81,7 @@ app.delete('/api/goitap/:id', async (req, res) => {
         res.json({ message: 'Xóa gói tập thành công' });
     } catch (err) {
         if (err.number === 547) {
-            return res.status(400).json({ message: 'Không thể xóa gói tập này vì đã có hội viên mua hóa đơn!' });
+            return res.status(400).json({ message: 'Không thể xóa gói tập này vì đã có hóa đơn liên kết!' });
         }
         res.status(500).json({ error: err.message });
     }
@@ -144,14 +144,14 @@ app.post('/api/auth/login', async (req, res) => {
 
 // ==================== NGHIỆP VỤ LỄ TÂN ====================
 
-// 7. Lấy danh sách tài khoản Hội viên
+// 7. Lấy danh sách tài khoản Hội viên (loại trừ tài khoản đại diện khách vãng lai)
 app.get('/api/letan/hoivien', async (req, res) => {
     try {
         const pool = await getPool();
         const result = await pool.request().query(`
             SELECT MaND, HoTen, SoDienThoai, Email
             FROM NguoiDung
-            WHERE VaiTro = 'HoiVien'
+            WHERE VaiTro = 'HoiVien' AND Email <> 'vanglai@gym.com'
             ORDER BY MaND DESC
         `);
         res.json(result.recordset);
@@ -160,7 +160,7 @@ app.get('/api/letan/hoivien', async (req, res) => {
     }
 });
 
-// 8. TÌM KIẾM THẺ HỘI VIÊN (đồng bộ theo ngày Việt Nam)
+// 8. TÌM KIẾM THẺ HỘI VIÊN (đồng bộ theo ngày VN, loại trừ thẻ khách vãng lai)
 app.get('/api/letan/the', async (req, res) => {
     try {
         const keyword = (req.query.keyword || '').trim();
@@ -177,14 +177,15 @@ app.get('/api/letan/the', async (req, res) => {
                    END AS TrangThaiThucTe
             FROM TheHoiVien t
             JOIN NguoiDung nd ON t.MaND = nd.MaND
+            WHERE nd.Email <> 'vanglai@gym.com'
         `;
 
         if (keyword !== '') {
             request.input('keyword', sql.NVarChar, `%${keyword}%`);
             query += `
-                WHERE CAST(t.MaThe AS NVARCHAR) LIKE @keyword
-                   OR nd.HoTen LIKE @keyword
-                   OR nd.SoDienThoai LIKE @keyword
+                AND (CAST(t.MaThe AS NVARCHAR) LIKE @keyword
+                     OR nd.HoTen LIKE @keyword
+                     OR nd.SoDienThoai LIKE @keyword)
             `;
         }
 
@@ -211,7 +212,6 @@ app.post('/api/letan/hoadon', async (req, res) => {
         }
         const { GiaTien, ThoiHanThang } = pkgRes.recordset[0];
 
-        // 1) Lưu hóa đơn với giờ UTC chuẩn
         await pool.request()
             .input('MaND_Mua', sql.Int, MaND_Mua)
             .input('MaGoi', sql.Int, MaGoi)
@@ -222,7 +222,6 @@ app.post('/api/letan/hoadon', async (req, res) => {
                 VALUES (@MaND_Mua, @MaGoi, GETUTCDATE(), @TongTien, @PhuongThucThanhToan)
             `);
 
-        // 2) Cấp mới hoặc cộng dồn ngày hết hạn theo ngày VN
         const cardRes = await pool.request()
             .input('MaND', sql.Int, MaND_Mua)
             .query('SELECT TOP 1 MaThe FROM TheHoiVien WHERE MaND = @MaND');
@@ -326,7 +325,7 @@ app.post('/api/letan/checkin', async (req, res) => {
     }
 });
 
-// 11. Lấy lịch sử Check-in / Check-out gần nhất
+// 11. Lấy lịch sử Check-in / Check-out gần nhất của Hội viên (loại trừ khách vãng lai)
 app.get('/api/letan/checkin-history', async (req, res) => {
     try {
         const pool = await getPool();
@@ -335,6 +334,7 @@ app.get('/api/letan/checkin-history', async (req, res) => {
             FROM LichSuCheckIn ls
             JOIN TheHoiVien t ON ls.MaThe = t.MaThe
             JOIN NguoiDung nd ON t.MaND = nd.MaND
+            WHERE nd.Email <> 'vanglai@gym.com'
             ORDER BY ls.MaCheckIn DESC
         `);
         res.json(result.recordset);
@@ -779,6 +779,138 @@ app.put('/api/datlich/huy/:maDatLich', async (req, res) => {
             .query("UPDATE PhienLichTapPT SET TrangThai = N'Trống' WHERE MaCaTap = @MaCaTap");
 
         res.json({ message: 'Hủy lịch thành công! Ca tập đã được mở lại trạng thái Trống.' });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// ==================== QUẢN LÝ KHÁCH VÃNG LAI (VÉ NGÀY - 7 BẢNG) ====================
+
+// 21. Lấy giá vé ngày hiện tại, thống kê hôm nay và danh sách lượt tập khách vãng lai
+app.get('/api/letan/vanglai', async (req, res) => {
+    try {
+        const pool = await getPool();
+
+        const pkgRes = await pool.request().query(`
+            SELECT TOP 1 MaGoi, TenGoi, GiaTien
+            FROM DanhMucGoiTap
+            WHERE ThoiHanThang = 0
+            ORDER BY MaGoi ASC
+        `);
+
+        const listRes = await pool.request().query(`
+            SELECT TOP 30 ls.MaCheckIn, ls.ThoiGianVao, ls.ThoiGianRa
+            FROM LichSuCheckIn ls
+            JOIN TheHoiVien t ON ls.MaThe = t.MaThe
+            JOIN NguoiDung nd ON t.MaND = nd.MaND
+            WHERE nd.Email = 'vanglai@gym.com'
+            ORDER BY ls.MaCheckIn DESC
+        `);
+
+        const statsRes = await pool.request().query(`
+            SELECT COUNT(*) AS SoLuotHomNay,
+                   ISNULL(SUM(hd.TongTien), 0) AS DoanhThuHomNay
+            FROM HoaDonDangKy hd
+            JOIN NguoiDung nd ON hd.MaND_Mua = nd.MaND
+            WHERE nd.Email = 'vanglai@gym.com'
+              AND CAST(DATEADD(HOUR, 7, hd.NgayMua) AS DATE) = ${VN_TODAY}
+        `);
+
+        const activeRes = await pool.request().query(`
+            SELECT COUNT(*) AS DangTap
+            FROM LichSuCheckIn ls
+            JOIN TheHoiVien t ON ls.MaThe = t.MaThe
+            JOIN NguoiDung nd ON t.MaND = nd.MaND
+            WHERE nd.Email = 'vanglai@gym.com' AND ls.ThoiGianRa IS NULL
+        `);
+
+        res.json({
+            ticket: pkgRes.recordset[0] || null,
+            list: listRes.recordset,
+            stats: {
+                SoLuotHomNay: statsRes.recordset[0].SoLuotHomNay,
+                DoanhThuHomNay: statsRes.recordset[0].DoanhThuHomNay,
+                DangTap: activeRes.recordset[0].DangTap
+            }
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 22. Bán vé ngày & Check-in 1 chạm (ghi vào HoaDonDangKy + LichSuCheckIn)
+app.post('/api/letan/vanglai', async (req, res) => {
+    try {
+        const phuongThuc = req.body.PhuongThucThanhToan || 'Tiền mặt';
+        const pool = await getPool();
+
+        const guestRes = await pool.request().query(`
+            SELECT TOP 1 nd.MaND, t.MaThe
+            FROM NguoiDung nd
+            JOIN TheHoiVien t ON nd.MaND = t.MaND
+            WHERE nd.Email = 'vanglai@gym.com'
+        `);
+
+        const pkgRes = await pool.request().query(`
+            SELECT TOP 1 MaGoi, GiaTien
+            FROM DanhMucGoiTap
+            WHERE ThoiHanThang = 0
+            ORDER BY MaGoi ASC
+        `);
+
+        if (guestRes.recordset.length === 0 || pkgRes.recordset.length === 0) {
+            return res.status(400).json({
+                message: 'Chưa khởi tạo dữ liệu gói Vé ngày hoặc thẻ Khách vãng lai trong SQL!'
+            });
+        }
+
+        const { MaND, MaThe } = guestRes.recordset[0];
+        const { MaGoi, GiaTien } = pkgRes.recordset[0];
+
+        await pool.request()
+            .input('MaND_Mua', sql.Int, MaND)
+            .input('MaGoi', sql.Int, MaGoi)
+            .input('TongTien', sql.Decimal(18, 0), GiaTien)
+            .input('PhuongThucThanhToan', sql.NVarChar, phuongThuc)
+            .query(`
+                INSERT INTO HoaDonDangKy (MaND_Mua, MaGoi, NgayMua, TongTien, PhuongThucThanhToan)
+                VALUES (@MaND_Mua, @MaGoi, GETUTCDATE(), @TongTien, @PhuongThucThanhToan)
+            `);
+
+        await pool.request()
+            .input('MaThe', sql.Int, MaThe)
+            .query('INSERT INTO LichSuCheckIn (MaThe, ThoiGianVao) VALUES (@MaThe, GETUTCDATE())');
+
+        res.status(201).json({
+            message: `Bán vé ngày (${Number(GiaTien).toLocaleString('vi-VN')} VNĐ - ${phuongThuc}) và Check-in thành công!`
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 23. Check-out lượt khách vãng lai khi tập xong
+app.put('/api/letan/vanglai/checkout/:maCheckIn', async (req, res) => {
+    try {
+        const maCheckIn = parseInt(req.params.maCheckIn, 10);
+        if (isNaN(maCheckIn)) {
+            return res.status(400).json({ message: 'Mã lượt không hợp lệ!' });
+        }
+
+        const pool = await getPool();
+        const result = await pool.request()
+            .input('MaCheckIn', sql.Int, maCheckIn)
+            .query(`
+                UPDATE LichSuCheckIn
+                SET ThoiGianRa = GETUTCDATE()
+                WHERE MaCheckIn = @MaCheckIn AND ThoiGianRa IS NULL
+            `);
+
+        if (result.rowsAffected[0] === 0) {
+            return res.status(400).json({ message: 'Lượt khách này đã Check-out trước đó!' });
+        }
+
+        res.json({ message: 'Đã xác nhận Check-out cho khách vãng lai!' });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }

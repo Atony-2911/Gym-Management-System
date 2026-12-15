@@ -71,7 +71,10 @@ export default function UserHome() {
             <div key={pkg.MaGoi} style={{ border: '1px solid #cbd5e1', borderRadius: '8px', padding: '20px', background: '#fff' }}>
               <h3 style={{ marginTop: 0, color: '#0f172a' }}>{pkg.TenGoi}</h3>
               <p style={{ color: '#475569' }}>{pkg.MoTa}</p>
-              <p><strong>Thời hạn:</strong> {pkg.ThoiHanThang} tháng</p>
+              <p>
+                <strong>Thời hạn:</strong>{' '}
+                {Number(pkg.ThoiHanThang) === 0 ? '1 buổi (Vé ngày tại quầy)' : `${pkg.ThoiHanThang} tháng`}
+              </p>
               <p style={{ fontSize: '20px', fontWeight: 'bold', color: '#dc2626' }}>
                 {Number(pkg.GiaTien).toLocaleString('vi-VN')} VNĐ
               </p>
