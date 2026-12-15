@@ -5,12 +5,14 @@ const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
 export default function Register() {
   const [form, setForm] = useState({ HoTen: '', SoDienThoai: '', Email: '', MatKhau: '' });
-  const [error, setError] = useState('');
+  const [msg, setMsg] = useState(null);
+  const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
 
-  const handleSubmit = async (e) => {
+  const handleRegister = async (e) => {
     e.preventDefault();
-    setError('');
+    setMsg(null);
+    setLoading(true);
     try {
       const res = await fetch(`${API_URL}/api/auth/register`, {
         method: 'POST',
@@ -20,88 +22,136 @@ export default function Register() {
       const data = await res.json();
 
       if (!res.ok) {
-        setError(data.message || 'Đăng ký thất bại');
+        setMsg({ ok: false, text: data.message || 'Đăng ký thất bại!' });
+        setLoading(false);
         return;
       }
 
-      alert(data.message);
-      navigate('/login');
-    } catch (err) {
-        console.error(err);
-        setError('Không thể kết nối tới máy chủ!');
+      setMsg({ ok: true, text: data.message });
+      setTimeout(() => navigate('/login'), 1200);
+    } catch {
+      setMsg({ ok: false, text: 'Không thể kết nối tới máy chủ!' });
+      setLoading(false);
     }
   };
 
   return (
     <div style={boxStyle}>
-      <h2 style={{ textAlign: 'center', marginBottom: '20px' }}>Đăng ký Hội viên</h2>
-      {error && <p style={{ color: '#ff6b6b', marginBottom: '12px' }}>{error}</p>}
+      <h2 style={{ textAlign: 'center', marginBottom: '20px', color: '#0f172a' }}>Đăng ký Hội viên</h2>
+      {msg && (
+        <div
+          style={{
+            background: msg.ok ? '#dcfce7' : '#fee2e2',
+            color: msg.ok ? '#166534' : '#991b1b',
+            padding: '10px 12px',
+            borderRadius: '6px',
+            marginBottom: '14px',
+            fontSize: '14px',
+            fontWeight: 'bold',
+          }}
+        >
+          {msg.text}
+        </div>
+      )}
 
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <input
-          type="text"
-          placeholder="Họ và tên"
-          value={form.HoTen}
-          onChange={(e) => setForm({ ...form, HoTen: e.target.value })}
-          required
-          style={inputStyle}
-        />
-        <input
-          type="text"
-          placeholder="Số điện thoại"
-          value={form.SoDienThoai}
-          onChange={(e) => setForm({ ...form, SoDienThoai: e.target.value })}
-          required
-          style={inputStyle}
-        />
-        <input
-          type="email"
-          placeholder="Email"
-          value={form.Email}
-          onChange={(e) => setForm({ ...form, Email: e.target.value })}
-          required
-          style={inputStyle}
-        />
-        <input
-          type="password"
-          placeholder="Mật khẩu"
-          value={form.MatKhau}
-          onChange={(e) => setForm({ ...form, MatKhau: e.target.value })}
-          required
-          style={inputStyle}
-        />
-        <button type="submit" style={btnStyle}>Tạo tài khoản</button>
+      <form onSubmit={handleRegister} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div>
+          <label style={labelStyle}>Họ và tên:</label>
+          <input
+            type="text"
+            placeholder="VD: Nguyễn Văn A"
+            value={form.HoTen}
+            onChange={(e) => setForm({ ...form, HoTen: e.target.value })}
+            required
+            style={inputStyle}
+          />
+        </div>
+
+        <div>
+          <label style={labelStyle}>Số điện thoại:</label>
+          <input
+            type="text"
+            placeholder="VD: 0909123456"
+            value={form.SoDienThoai}
+            onChange={(e) => setForm({ ...form, SoDienThoai: e.target.value })}
+            required
+            style={inputStyle}
+          />
+        </div>
+
+        <div>
+          <label style={labelStyle}>Email:</label>
+          <input
+            type="email"
+            placeholder="VD: email@gmail.com"
+            value={form.Email}
+            onChange={(e) => setForm({ ...form, Email: e.target.value })}
+            required
+            style={inputStyle}
+          />
+        </div>
+
+        <div>
+          <label style={labelStyle}>Mật khẩu:</label>
+          <input
+            type="password"
+            placeholder="Nhập mật khẩu"
+            value={form.MatKhau}
+            onChange={(e) => setForm({ ...form, MatKhau: e.target.value })}
+            required
+            style={inputStyle}
+          />
+        </div>
+
+        <button type="submit" disabled={loading} style={btnStyle}>
+          {loading ? 'Đang xử lý...' : 'Tạo tài khoản'}
+        </button>
       </form>
 
-      <p style={{ marginTop: '16px', textAlign: 'center', fontSize: '14px' }}>
-        Đã có tài khoản? <Link to="/login" style={{ color: '#60a5fa' }}>Đăng nhập</Link>
+      <p style={{ marginTop: '18px', textAlign: 'center', fontSize: '14px', color: '#475569' }}>
+        Đã có tài khoản?{' '}
+        <Link to="/login" style={{ color: '#2563eb', fontWeight: 'bold', textDecoration: 'none' }}>
+          Đăng nhập
+        </Link>
       </p>
     </div>
   );
 }
 
 const boxStyle = {
-  maxWidth: '400px',
-  margin: '60px auto',
-  padding: '28px',
-  backgroundColor: '#141414',
-  border: '1px solid #333',
+  maxWidth: '420px',
+  margin: '36px auto',
+  padding: '28px 24px',
+  backgroundColor: '#ffffff',
+  border: '1px solid #cbd5e1',
   borderRadius: '10px',
-  color: '#fff',
+  boxShadow: '0 4px 12px rgba(15, 23, 42, 0.06)',
 };
+
+const labelStyle = {
+  display: 'block',
+  marginBottom: '6px',
+  fontWeight: 'bold',
+  fontSize: '14px',
+  color: '#334155',
+};
+
 const inputStyle = {
+  width: '100%',
   padding: '10px 12px',
   borderRadius: '6px',
-  border: '1px solid #444',
-  backgroundColor: '#222',
-  color: '#fff',
+  border: '1px solid #cbd5e1',
+  backgroundColor: '#fff',
+  color: '#0f172a',
 };
+
 const btnStyle = {
-  padding: '10px',
+  padding: '11px',
   borderRadius: '6px',
   border: 'none',
-  backgroundColor: '#16a34a',
+  backgroundColor: '#2563eb',
   color: '#fff',
   fontWeight: 'bold',
+  fontSize: '15px',
   cursor: 'pointer',
 };

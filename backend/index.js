@@ -916,6 +916,150 @@ app.put('/api/letan/vanglai/checkout/:maCheckIn', async (req, res) => {
     }
 });
 
+// ==================== NGHIỆP VỤ QUẢN TRỊ (ADMIN) ====================
+
+// 24. Thống kê tổng quan phòng tập (Doanh thu, Hội viên, Check-in, 10 hóa đơn gần nhất)
+app.get('/api/admin/thongke', async (req, res) => {
+    try {
+        const pool = await getPool();
+
+        const revRes = await pool.request().query(`
+            SELECT
+                ISNULL(SUM(TongTien), 0) AS TongDoanhThu,
+                ISNULL(SUM(CASE WHEN CAST(DATEADD(HOUR, 7, NgayMua) AS DATE) = ${VN_TODAY} THEN TongTien ELSE 0 END), 0) AS DoanhThuHomNay,
+                COUNT(*) AS TongHoaDon
+            FROM HoaDonDangKy
+        `);
+
+        const memberRes = await pool.request().query(`
+            SELECT
+                (SELECT COUNT(*) FROM NguoiDung WHERE VaiTro = 'HoiVien' AND Email <> 'vanglai@gym.com') AS TongHoiVien,
+                (SELECT COUNT(DISTINCT t.MaND)
+                 FROM TheHoiVien t
+                 JOIN NguoiDung nd ON t.MaND = nd.MaND
+                 WHERE nd.Email <> 'vanglai@gym.com'
+                   AND t.NgayHetHan >= ${VN_TODAY}
+                   AND t.TrangThai <> N'Hết hạn') AS HoiVienConHan,
+                (SELECT COUNT(*) FROM NguoiDung WHERE VaiTro IN ('LeTan', 'PT')) AS TongNhanVien
+        `);
+
+        const checkinRes = await pool.request().query(`
+            SELECT
+                COUNT(CASE WHEN CAST(DATEADD(HOUR, 7, ThoiGianVao) AS DATE) = ${VN_TODAY} THEN 1 END) AS LuotCheckInHomNay,
+                COUNT(CASE WHEN ThoiGianRa IS NULL THEN 1 END) AS DangTapHienTai
+            FROM LichSuCheckIn
+        `);
+
+        const recentInvoicesRes = await pool.request().query(`
+            SELECT TOP 10 hd.MaHoaDon, nd.HoTen, gt.TenGoi, hd.NgayMua, hd.TongTien, hd.PhuongThucThanhToan
+            FROM HoaDonDangKy hd
+            JOIN NguoiDung nd ON hd.MaND_Mua = nd.MaND
+            JOIN DanhMucGoiTap gt ON hd.MaGoi = gt.MaGoi
+            ORDER BY hd.MaHoaDon DESC
+        `);
+
+        res.json({
+            revenue: revRes.recordset[0],
+            members: memberRes.recordset[0],
+            checkins: checkinRes.recordset[0],
+            recentInvoices: recentInvoicesRes.recordset
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 25. Lấy danh sách tài khoản hệ thống (có lọc theo VaiTro, ẩn tài khoản đại diện vãng lai)
+app.get('/api/admin/users', async (req, res) => {
+    try {
+        const vaiTro = (req.query.vaiTro || '').trim();
+        const pool = await getPool();
+        const request = pool.request();
+
+        let query = `
+            SELECT MaND, HoTen, SoDienThoai, Email, VaiTro
+            FROM NguoiDung
+            WHERE Email <> 'vanglai@gym.com'
+        `;
+
+        if (vaiTro !== '' && vaiTro !== 'ALL') {
+            request.input('VaiTro', sql.VarChar, vaiTro);
+            query += ' AND VaiTro = @VaiTro';
+        }
+
+        query += ' ORDER BY MaND DESC';
+        const result = await request.query(query);
+        res.json(result.recordset);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 26. Admin tạo tài khoản nhân viên mới (Lễ tân / PT / Admin)
+app.post('/api/admin/users', async (req, res) => {
+    try {
+        const { HoTen, SoDienThoai, Email, MatKhau, VaiTro } = req.body;
+        if (!HoTen || !SoDienThoai || !Email || !MatKhau || !VaiTro) {
+            return res.status(400).json({ message: 'Vui lòng nhập đầy đủ thông tin tài khoản!' });
+        }
+
+        const allowedRoles = ['LeTan', 'PT', 'Admin'];
+        if (!allowedRoles.includes(VaiTro)) {
+            return res.status(400).json({ message: 'Vai trò không hợp lệ (chỉ nhận LeTan, PT, Admin)!' });
+        }
+
+        const pool = await getPool();
+
+        const check = await pool.request()
+            .input('Email', sql.VarChar, Email.trim())
+            .input('SoDienThoai', sql.VarChar, SoDienThoai.trim())
+            .query('SELECT MaND FROM NguoiDung WHERE Email = @Email OR SoDienThoai = @SoDienThoai');
+
+        if (check.recordset.length > 0) {
+            return res.status(400).json({ message: 'Email hoặc số điện thoại đã tồn tại!' });
+        }
+
+        await pool.request()
+            .input('HoTen', sql.NVarChar, HoTen.trim())
+            .input('SoDienThoai', sql.VarChar, SoDienThoai.trim())
+            .input('Email', sql.VarChar, Email.trim())
+            .input('MatKhau', sql.VarChar, MatKhau)
+            .input('VaiTro', sql.VarChar, VaiTro)
+            .query(`
+                INSERT INTO NguoiDung (HoTen, SoDienThoai, Email, MatKhau, VaiTro)
+                VALUES (@HoTen, @SoDienThoai, @Email, @MatKhau, @VaiTro)
+            `);
+
+        res.status(201).json({ message: `Đã tạo tài khoản ${VaiTro} (${HoTen.trim()}) thành công!` });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 27. Admin xóa tài khoản (bắt lỗi khóa ngoại nếu đã phát sinh hóa đơn/lịch tập)
+app.delete('/api/admin/users/:id', async (req, res) => {
+    try {
+        const maND = parseInt(req.params.id, 10);
+        if (isNaN(maND)) {
+            return res.status(400).json({ message: 'Mã người dùng không hợp lệ!' });
+        }
+
+        const pool = await getPool();
+        await pool.request()
+            .input('MaND', sql.Int, maND)
+            .query("DELETE FROM NguoiDung WHERE MaND = @MaND AND Email <> 'vanglai@gym.com'");
+
+        res.json({ message: 'Đã xóa tài khoản thành công!' });
+    } catch (err) {
+        if (err.number === 547) {
+            return res.status(400).json({
+                message: 'Không thể xóa tài khoản này vì đã có dữ liệu liên kết (thẻ hội viên, hóa đơn hoặc lịch PT)!'
+            });
+        }
+        res.status(500).json({ error: err.message });
+    }
+});
+
 const PORT = process.env.PORT || 5000;
 app.get('/', (req, res) => {
     res.json({ status: 'OK', message: 'Gym Atony API is running!' });

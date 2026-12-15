@@ -17,6 +17,7 @@ body {
   min-height: 100vh;
   background-color: #f8fafc;
   color: #0f172a;
+  overflow-x: hidden;
 }
 
 #root {
@@ -24,12 +25,18 @@ body {
   min-height: 100vh;
 }
 
-h1, h2, h3 {
+h1 {
+  font-size: 26px;
+  color: #0f172a;
+  margin-bottom: 16px;
+}
+
+h2, h3 {
   color: #0f172a;
   margin-bottom: 12px;
 }
 
-input {
+input, select {
   background-color: #ffffff;
   color: #0f172a;
   border: 1px solid #cbd5e1;
@@ -37,7 +44,7 @@ input {
   font-size: 14px;
 }
 
-input:focus {
+input:focus, select:focus {
   outline: 2px solid #2563eb;
   border-color: transparent;
 }
@@ -51,17 +58,190 @@ button {
   background-color: #f1f5f9;
   color: #0f172a;
   padding: 6px 12px;
+  cursor: pointer;
 }
 
 button:hover {
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 table {
   color: #0f172a;
   text-align: left;
+  min-width: 600px;
 }
 
 th, td {
-  border: 1px solid #cbd5e1;
+  border: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+/* ==================== USER LAYOUT RESPONSIVE ==================== */
+.user-header {
+  background: #1e293b;
+  color: #fff;
+  padding: 14px 24px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+}
+
+.user-header-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.brand-title {
+  margin: 0;
+  color: #ffffff;
+  font-size: 20px;
+  letter-spacing: 0.5px;
+  text-decoration: none;
+  font-weight: 800;
+}
+
+.mobile-menu-btn {
+  display: none;
+  background: #334155;
+  color: #fff;
+  border: 1px solid #475569;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-weight: bold;
+}
+
+.user-nav {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.user-main {
+  flex: 1;
+  padding: 28px 24px;
+  max-width: 1120px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+/* ==================== ADMIN LAYOUT RESPONSIVE ==================== */
+.admin-shell {
+  display: flex;
+  min-height: 100vh;
+  background: #f8fafc;
+}
+
+.admin-sidebar {
+  width: 240px;
+  flex-shrink: 0;
+  background: #0f172a;
+  color: #fff;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.admin-sidebar-links {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.admin-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.admin-topbar {
+  background: #fff;
+  padding: 14px 24px;
+  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.admin-main {
+  padding: 24px;
+}
+
+/* ==================== GIAO DIỆN ĐIỆN THOẠI (<= 768px) ==================== */
+@media (max-width: 768px) {
+  h1 {
+    font-size: 21px;
+  }
+
+  .user-header {
+    padding: 12px 16px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .user-header-top {
+    width: 100%;
+  }
+
+  .brand-title {
+    font-size: 17px;
+  }
+
+  .mobile-menu-btn {
+    display: inline-block;
+  }
+
+  .user-nav {
+    display: none;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    padding-top: 12px;
+    border-top: 1px solid #334155;
+    width: 100%;
+  }
+
+  .user-nav.open {
+    display: flex;
+  }
+
+  .user-main {
+    padding: 16px 14px;
+  }
+
+  .admin-shell {
+    flex-direction: column;
+  }
+
+  .admin-sidebar {
+    width: 100%;
+    padding: 14px 16px;
+    gap: 10px;
+  }
+
+  .admin-sidebar-links {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+
+  .admin-topbar {
+    padding: 12px 16px;
+  }
+
+  .admin-main {
+    padding: 16px 14px;
+  }
 }
