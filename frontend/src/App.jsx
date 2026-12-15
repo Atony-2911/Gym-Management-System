@@ -7,6 +7,8 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import LeTanPage from './pages/LeTanPage';
 import HoiVienPage from './pages/HoiVienPage';
+import PTPage from './pages/PTPage';
+import DatLichPTPage from './pages/DatLichPTPage';
 
 export default function App() {
   return (
@@ -18,6 +20,8 @@ export default function App() {
           <Route path="register" element={<Register />} />
           <Route path="letan" element={<LeTanPage />} />
           <Route path="hoivien" element={<HoiVienPage />} />
+          <Route path="pt" element={<PTPage />} />
+          <Route path="datlich-pt" element={<DatLichPTPage />} />
         </Route>
 
         <Route path="/admin" element={<AdminLayout />}>

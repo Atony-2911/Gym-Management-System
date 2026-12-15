@@ -40,6 +40,20 @@ export default function UserLayout() {
               Thẻ & Lịch sử
             </Link>
           )}
+
+          {/* Hiện link Đặt lịch PT cho Hội viên */}
+          {user && user.VaiTro === 'HoiVien' && (
+            <Link to="/datlich-pt" style={{ color: '#c084fc', textDecoration: 'none', fontWeight: 'bold' }}>
+              Đặt lịch PT
+            </Link>
+          )}
+
+          {/* Hiện link Lịch dạy PT cho PT */}
+          {user && user.VaiTro === 'PT' && (
+            <Link to="/pt" style={{ color: '#fb923c', textDecoration: 'none', fontWeight: 'bold' }}>
+              Lịch dạy PT
+            </Link>
+          )}
           
           {user ? (
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
