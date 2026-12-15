@@ -14,15 +14,38 @@ const config = {
     }
 };
 
-const poolPromise = new sql.ConnectionPool(config)
-    .connect()
-    .then(pool => {
-        console.log('Đã kết nối SQL Server thành công!');
-        return pool;
-    })
-    .catch(err => {
-        console.error('Lỗi kết nối SQL Server:', err);
-        throw err;
-    });
+let poolPromise = null;
 
-module.exports = { sql, poolPromise };
+async function getPool() {
+    if (poolPromise) {
+        try {
+            const existingPool = await poolPromise;
+            if (existingPool.connected) return existingPool;
+        } catch {
+            poolPromise = null;
+        }
+    }
+
+    poolPromise = new sql.ConnectionPool(config)
+        .connect()
+        .then((pool) => {
+            console.log('Đã kết nối SQL Server thành công!');
+            pool.on('error', (err) => {
+                console.error('Lỗi kết nối SQL Server:', err.message);
+                poolPromise = null;
+            });
+            return pool;
+        })
+        .catch((err) => {
+            console.error('Không thể kết nối SQL Server:', err.message);
+            poolPromise = null;
+            throw err;
+        });
+
+    return poolPromise;
+}
+
+// Kết nối thử ngay khi khởi động (nếu Somee phản hồi chậm sẽ tự thử lại khi có request, không sập server)
+getPool().catch(() => {});
+
+module.exports = { sql, getPool };

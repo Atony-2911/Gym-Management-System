@@ -31,12 +31,17 @@ export default function Login() {
       // Chuyển trang theo vai trò
       if (data.user.VaiTro === 'Admin') {
         window.location.href = '/admin';
+      } else if (data.user.VaiTro === 'LeTan') {
+        window.location.href = '/letan';
+      } else if (data.user.VaiTro === 'PT') {
+        window.location.href = '/pt';
+      } else if (data.user.VaiTro === 'HoiVien') {
+        window.location.href = '/hoivien';
       } else {
         window.location.href = '/';
       }
-    } catch (err) {
-        console.error(err);
-        setError('Không thể kết nối tới máy chủ!');
+    } catch {
+      setError('Không thể kết nối tới máy chủ!');
     }
   };
 

@@ -1,17 +1,23 @@
 const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
-const { sql, poolPromise } = require('./db');
+const { sql, getPool } = require('./db');
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
+// Chuẩn giờ Việt Nam (UTC+7) dùng thống nhất cho toàn bộ truy vấn SQL
+const VN_NOW = 'DATEADD(HOUR, 7, GETUTCDATE())';
+const VN_TODAY = 'CAST(DATEADD(HOUR, 7, GETUTCDATE()) AS DATE)';
+
+// ==================== GÓI TẬP & XÁC THỰC ====================
+
 // 1. READ & SEARCH: Lấy danh sách gói tập (lọc theo tên gói nếu có keyword)
 app.get('/api/goitap', async (req, res) => {
     try {
         const keyword = (req.query.keyword || '').trim();
-        const pool = await poolPromise;
+        const pool = await getPool();
         let result;
 
         if (keyword !== '') {
@@ -32,7 +38,7 @@ app.get('/api/goitap', async (req, res) => {
 app.post('/api/goitap', async (req, res) => {
     try {
         const { TenGoi, MoTa, GiaTien, ThoiHanThang } = req.body;
-        const pool = await poolPromise;
+        const pool = await getPool();
         await pool.request()
             .input('TenGoi', sql.NVarChar, TenGoi)
             .input('MoTa', sql.NVarChar, MoTa)
@@ -50,7 +56,7 @@ app.put('/api/goitap/:id', async (req, res) => {
     try {
         const { id } = req.params;
         const { TenGoi, MoTa, GiaTien, ThoiHanThang } = req.body;
-        const pool = await poolPromise;
+        const pool = await getPool();
         await pool.request()
             .input('MaGoi', sql.Int, id)
             .input('TenGoi', sql.NVarChar, TenGoi)
@@ -64,16 +70,19 @@ app.put('/api/goitap/:id', async (req, res) => {
     }
 });
 
-// 4. DELETE: Xóa gói tập theo MaGoi
+// 4. DELETE: Xóa gói tập theo MaGoi (bắt lỗi khóa ngoại nếu đã có hóa đơn)
 app.delete('/api/goitap/:id', async (req, res) => {
     try {
         const { id } = req.params;
-        const pool = await poolPromise;
+        const pool = await getPool();
         await pool.request()
             .input('MaGoi', sql.Int, id)
             .query('DELETE FROM DanhMucGoiTap WHERE MaGoi = @MaGoi');
         res.json({ message: 'Xóa gói tập thành công' });
     } catch (err) {
+        if (err.number === 547) {
+            return res.status(400).json({ message: 'Không thể xóa gói tập này vì đã có hội viên mua hóa đơn!' });
+        }
         res.status(500).json({ error: err.message });
     }
 });
@@ -82,12 +91,11 @@ app.delete('/api/goitap/:id', async (req, res) => {
 app.post('/api/auth/register', async (req, res) => {
     try {
         const { HoTen, SoDienThoai, Email, MatKhau } = req.body;
-        const pool = await poolPromise;
+        const pool = await getPool();
 
-        // Kiểm tra trùng Email hoặc SĐT trước khi thêm
         const check = await pool.request()
-            .input('Email', sql.VarChar, Email)
-            .input('SoDienThoai', sql.VarChar, SoDienThoai)
+            .input('Email', sql.VarChar, Email.trim())
+            .input('SoDienThoai', sql.VarChar, SoDienThoai.trim())
             .query('SELECT MaND FROM NguoiDung WHERE Email = @Email OR SoDienThoai = @SoDienThoai');
 
         if (check.recordset.length > 0) {
@@ -95,9 +103,9 @@ app.post('/api/auth/register', async (req, res) => {
         }
 
         await pool.request()
-            .input('HoTen', sql.NVarChar, HoTen)
-            .input('SoDienThoai', sql.VarChar, SoDienThoai)
-            .input('Email', sql.VarChar, Email)
+            .input('HoTen', sql.NVarChar, HoTen.trim())
+            .input('SoDienThoai', sql.VarChar, SoDienThoai.trim())
+            .input('Email', sql.VarChar, Email.trim())
             .input('MatKhau', sql.VarChar, MatKhau)
             .query(`INSERT INTO NguoiDung (HoTen, SoDienThoai, Email, MatKhau, VaiTro)
                     VALUES (@HoTen, @SoDienThoai, @Email, @MatKhau, 'HoiVien')`);
@@ -112,10 +120,10 @@ app.post('/api/auth/register', async (req, res) => {
 app.post('/api/auth/login', async (req, res) => {
     try {
         const { Email, MatKhau } = req.body;
-        const pool = await poolPromise;
+        const pool = await getPool();
 
         const result = await pool.request()
-            .input('Email', sql.VarChar, Email)
+            .input('Email', sql.VarChar, Email.trim())
             .input('MatKhau', sql.VarChar, MatKhau)
             .query(`SELECT MaND, HoTen, Email, SoDienThoai, VaiTro
                     FROM NguoiDung
@@ -136,10 +144,10 @@ app.post('/api/auth/login', async (req, res) => {
 
 // ==================== NGHIỆP VỤ LỄ TÂN ====================
 
-// 7. Lấy danh sách tài khoản Hội viên (để chọn khi lập hóa đơn)
+// 7. Lấy danh sách tài khoản Hội viên
 app.get('/api/letan/hoivien', async (req, res) => {
     try {
-        const pool = await poolPromise;
+        const pool = await getPool();
         const result = await pool.request().query(`
             SELECT MaND, HoTen, SoDienThoai, Email
             FROM NguoiDung
@@ -152,18 +160,19 @@ app.get('/api/letan/hoivien', async (req, res) => {
     }
 });
 
-// 8. TÌM KIẾM THẺ HỘI VIÊN (theo Mã thẻ, Họ tên hoặc SĐT)
+// 8. TÌM KIẾM THẺ HỘI VIÊN (đồng bộ theo ngày Việt Nam)
 app.get('/api/letan/the', async (req, res) => {
     try {
         const keyword = (req.query.keyword || '').trim();
-        const pool = await poolPromise;
+        const pool = await getPool();
         const request = pool.request();
 
         let query = `
             SELECT t.MaThe, t.MaND, nd.HoTen, nd.SoDienThoai,
-                   t.NgayKichHoat, t.NgayHetHan,
+                   CONVERT(VARCHAR(10), t.NgayKichHoat, 23) AS NgayKichHoat,
+                   CONVERT(VARCHAR(10), t.NgayHetHan, 23) AS NgayHetHan,
                    CASE
-                       WHEN t.NgayHetHan < CAST(GETDATE() AS DATE) THEN N'Hết hạn'
+                       WHEN t.NgayHetHan < ${VN_TODAY} THEN N'Hết hạn'
                        ELSE N'Còn hạn'
                    END AS TrangThaiThucTe
             FROM TheHoiVien t
@@ -187,13 +196,12 @@ app.get('/api/letan/the', async (req, res) => {
     }
 });
 
-// 9. LẬP HÓA ĐƠN & CẤP MỚI / CỘNG DỒN HẠN THẺ HỘI VIÊN
+// 9. LẬP HÓA ĐƠN & CẤP MỚI / CỘNG DỒN HẠN THẺ (đồng bộ ngày/giờ VN)
 app.post('/api/letan/hoadon', async (req, res) => {
     try {
         const { MaND_Mua, MaGoi, PhuongThucThanhToan } = req.body;
-        const pool = await poolPromise;
+        const pool = await getPool();
 
-        // Lấy thông tin giá tiền và số tháng của gói tập
         const pkgRes = await pool.request()
             .input('MaGoi', sql.Int, MaGoi)
             .query('SELECT GiaTien, ThoiHanThang, TenGoi FROM DanhMucGoiTap WHERE MaGoi = @MaGoi');
@@ -203,18 +211,18 @@ app.post('/api/letan/hoadon', async (req, res) => {
         }
         const { GiaTien, ThoiHanThang } = pkgRes.recordset[0];
 
-        // 1) Lưu hóa đơn mới vào bảng HoaDonDangKy
+        // 1) Lưu hóa đơn với giờ UTC chuẩn
         await pool.request()
             .input('MaND_Mua', sql.Int, MaND_Mua)
             .input('MaGoi', sql.Int, MaGoi)
             .input('TongTien', sql.Decimal(18, 0), GiaTien)
             .input('PhuongThucThanhToan', sql.NVarChar, PhuongThucThanhToan || 'Tiền mặt')
             .query(`
-                INSERT INTO HoaDonDangKy (MaND_Mua, MaGoi, TongTien, PhuongThucThanhToan)
-                VALUES (@MaND_Mua, @MaGoi, @TongTien, @PhuongThucThanhToan)
+                INSERT INTO HoaDonDangKy (MaND_Mua, MaGoi, NgayMua, TongTien, PhuongThucThanhToan)
+                VALUES (@MaND_Mua, @MaGoi, GETUTCDATE(), @TongTien, @PhuongThucThanhToan)
             `);
 
-        // 2) Kiểm tra hội viên đã có thẻ chưa để cấp mới hoặc cộng dồn ngày
+        // 2) Cấp mới hoặc cộng dồn ngày hết hạn theo ngày VN
         const cardRes = await pool.request()
             .input('MaND', sql.Int, MaND_Mua)
             .query('SELECT TOP 1 MaThe FROM TheHoiVien WHERE MaND = @MaND');
@@ -227,12 +235,12 @@ app.post('/api/letan/hoadon', async (req, res) => {
                 .query(`
                     UPDATE TheHoiVien
                     SET NgayKichHoat = CASE
-                            WHEN NgayHetHan < CAST(GETDATE() AS DATE) THEN CAST(GETDATE() AS DATE)
+                            WHEN NgayHetHan < ${VN_TODAY} THEN ${VN_TODAY}
                             ELSE NgayKichHoat
                         END,
                         NgayHetHan = CASE
-                            WHEN NgayHetHan >= CAST(GETDATE() AS DATE) THEN DATEADD(MONTH, @ThoiHanThang, NgayHetHan)
-                            ELSE DATEADD(MONTH, @ThoiHanThang, CAST(GETDATE() AS DATE))
+                            WHEN NgayHetHan >= ${VN_TODAY} THEN DATEADD(MONTH, @ThoiHanThang, NgayHetHan)
+                            ELSE DATEADD(MONTH, @ThoiHanThang, ${VN_TODAY})
                         END,
                         TrangThai = N'Còn hạn'
                     WHERE MaThe = @MaThe
@@ -244,7 +252,7 @@ app.post('/api/letan/hoadon', async (req, res) => {
                 .input('ThoiHanThang', sql.Int, ThoiHanThang)
                 .query(`
                     INSERT INTO TheHoiVien (MaND, NgayKichHoat, NgayHetHan, TrangThai)
-                    VALUES (@MaND, CAST(GETDATE() AS DATE), DATEADD(MONTH, @ThoiHanThang, CAST(GETDATE() AS DATE)), N'Còn hạn')
+                    VALUES (@MaND, ${VN_TODAY}, DATEADD(MONTH, @ThoiHanThang, ${VN_TODAY}), N'Còn hạn')
                 `);
             res.status(201).json({ message: `Lập hóa đơn thành công! Đã cấp thẻ hội viên mới (${ThoiHanThang} tháng).` });
         }
@@ -261,14 +269,13 @@ app.post('/api/letan/checkin', async (req, res) => {
             return res.status(400).json({ message: 'Mã thẻ phải là số hợp lệ!' });
         }
 
-        const pool = await poolPromise;
+        const pool = await getPool();
 
-        // 1) Kiểm tra thẻ có tồn tại và còn hạn hay không
         const cardRes = await pool.request()
             .input('MaThe', sql.Int, maTheInt)
             .query(`
                 SELECT t.MaThe, t.NgayHetHan, t.TrangThai, nd.HoTen,
-                       CASE WHEN t.NgayHetHan < CAST(GETDATE() AS DATE) THEN 1 ELSE 0 END AS DaHetHan
+                       CASE WHEN t.NgayHetHan < ${VN_TODAY} THEN 1 ELSE 0 END AS DaHetHan
                 FROM TheHoiVien t
                 JOIN NguoiDung nd ON t.MaND = nd.MaND
                 WHERE t.MaThe = @MaThe
@@ -285,7 +292,6 @@ app.post('/api/letan/checkin', async (req, res) => {
             });
         }
 
-        // 2) Kiểm tra khách có đang ở trong phòng tập (ThoiGianRa IS NULL) không
         const activeRes = await pool.request()
             .input('MaThe', sql.Int, maTheInt)
             .query(`
@@ -296,7 +302,6 @@ app.post('/api/letan/checkin', async (req, res) => {
             `);
 
         if (activeRes.recordset.length > 0) {
-            // Đang ở trong phòng -> Thực hiện CHECK-OUT
             const maCheckIn = activeRes.recordset[0].MaCheckIn;
             await pool.request()
                 .input('MaCheckIn', sql.Int, maCheckIn)
@@ -307,7 +312,6 @@ app.post('/api/letan/checkin', async (req, res) => {
                 message: `CHECK-OUT thành công cho ${card.HoTen} (Thẻ #${maTheInt}). Hẹn gặp lại!`
             });
         } else {
-            // Chưa vào -> Thực hiện CHECK-IN
             await pool.request()
                 .input('MaThe', sql.Int, maTheInt)
                 .query('INSERT INTO LichSuCheckIn (MaThe, ThoiGianVao) VALUES (@MaThe, GETUTCDATE())');
@@ -325,7 +329,7 @@ app.post('/api/letan/checkin', async (req, res) => {
 // 11. Lấy lịch sử Check-in / Check-out gần nhất
 app.get('/api/letan/checkin-history', async (req, res) => {
     try {
-        const pool = await poolPromise;
+        const pool = await getPool();
         const result = await pool.request().query(`
             SELECT TOP 20 ls.MaCheckIn, ls.MaThe, nd.HoTen, ls.ThoiGianVao, ls.ThoiGianRa
             FROM LichSuCheckIn ls
@@ -341,7 +345,7 @@ app.get('/api/letan/checkin-history', async (req, res) => {
 
 // ==================== NGHIỆP VỤ HỘI VIÊN ====================
 
-// 12. Lấy thông tin tổng quan của Hội viên (Thẻ Online + Lịch sử Hóa đơn + Lịch sử Check-in)
+// 12. Lấy thông tin tổng quan của Hội viên (đồng bộ theo ngày VN)
 app.get('/api/hoivien/tongquan/:maND', async (req, res) => {
     try {
         const maND = parseInt(req.params.maND, 10);
@@ -349,24 +353,24 @@ app.get('/api/hoivien/tongquan/:maND', async (req, res) => {
             return res.status(400).json({ message: 'Mã người dùng không hợp lệ!' });
         }
 
-        const pool = await poolPromise;
+        const pool = await getPool();
 
-        // 1) Lấy thông tin thẻ hội viên mới nhất của tài khoản này
         const cardRes = await pool.request()
             .input('MaND', sql.Int, maND)
             .query(`
-                SELECT TOP 1 MaThe, NgayKichHoat, NgayHetHan,
+                SELECT TOP 1 MaThe,
+                       CONVERT(VARCHAR(10), NgayKichHoat, 23) AS NgayKichHoat,
+                       CONVERT(VARCHAR(10), NgayHetHan, 23) AS NgayHetHan,
                        CASE
-                           WHEN NgayHetHan < CAST(GETDATE() AS DATE) THEN N'Hết hạn'
+                           WHEN NgayHetHan < ${VN_TODAY} THEN N'Hết hạn'
                            ELSE N'Còn hạn'
                        END AS TrangThaiThucTe,
-                       DATEDIFF(DAY, CAST(GETDATE() AS DATE), NgayHetHan) AS SoNgayConLai
+                       DATEDIFF(DAY, ${VN_TODAY}, NgayHetHan) AS SoNgayConLai
                 FROM TheHoiVien
                 WHERE MaND = @MaND
                 ORDER BY MaThe DESC
             `);
 
-        // 2) Lấy lịch sử hóa đơn đã mua (kết nối với DanhMucGoiTap để hiện tên gói)
         const invoiceRes = await pool.request()
             .input('MaND', sql.Int, maND)
             .query(`
@@ -378,7 +382,6 @@ app.get('/api/hoivien/tongquan/:maND', async (req, res) => {
                 ORDER BY hd.MaHoaDon DESC
             `);
 
-        // 3) Lấy lịch sử Check-in / Check-out của hội viên này
         const checkinRes = await pool.request()
             .input('MaND', sql.Int, maND)
             .query(`
@@ -401,7 +404,7 @@ app.get('/api/hoivien/tongquan/:maND', async (req, res) => {
 
 // ==================== NGHIỆP VỤ ĐẶT LỊCH PT ====================
 
-// 13. PT xem danh sách ca dạy của mình (kèm tên hội viên nếu đã có người đặt)
+// 13. PT xem danh sách ca dạy của mình (trả kèm SoPhutConLai để nhận diện ca đã qua giờ)
 app.get('/api/pt/calam/:maPT', async (req, res) => {
     try {
         const maPT = parseInt(req.params.maPT, 10);
@@ -409,7 +412,7 @@ app.get('/api/pt/calam/:maPT', async (req, res) => {
             return res.status(400).json({ message: 'Mã PT không hợp lệ!' });
         }
 
-        const pool = await poolPromise;
+        const pool = await getPool();
         const result = await pool.request()
             .input('MaND_PT', sql.Int, maPT)
             .query(`
@@ -418,6 +421,11 @@ app.get('/api/pt/calam/:maPT', async (req, res) => {
                        CONVERT(VARCHAR(5), p.GioBatDau, 108) AS GioBatDau,
                        CONVERT(VARCHAR(5), p.GioKetThuc, 108) AS GioKetThuc,
                        p.TrangThai,
+                       DATEDIFF(
+                           MINUTE,
+                           ${VN_NOW},
+                           DATEADD(MINUTE, DATEDIFF(MINUTE, '00:00:00', p.GioBatDau), CAST(p.NgayTap AS DATETIME))
+                       ) AS SoPhutConLai,
                        d.MaDatLich,
                        d.TrangThaiBooking,
                        hv.HoTen AS HoTenHoiVien,
@@ -444,7 +452,6 @@ app.post('/api/pt/calam', async (req, res) => {
             return res.status(400).json({ message: 'Vui lòng nhập đầy đủ ngày tập và giờ bắt đầu!' });
         }
 
-        // Kiểm tra định dạng giờ HH:mm và tự cộng 60 phút cho giờ kết thúc
         const parts = GioBatDau.split(':').map(Number);
         if (parts.length < 2 || isNaN(parts[0]) || isNaN(parts[1])) {
             return res.status(400).json({ message: 'Giờ bắt đầu không hợp lệ!' });
@@ -457,16 +464,15 @@ app.post('/api/pt/calam', async (req, res) => {
         const gioBatDauSql = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`;
         const gioKetThucSql = `${String(hour + 1).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`;
 
-        const pool = await poolPromise;
+        const pool = await getPool();
 
-        // 1) Chặn tạo ca trong quá khứ (so theo giờ Việt Nam UTC+7)
         const timeCheck = await pool.request()
             .input('NgayTap', sql.Date, NgayTap)
             .input('GioBatDau', sql.VarChar, gioBatDauSql)
             .query(`
                 SELECT DATEDIFF(
                     MINUTE,
-                    DATEADD(HOUR, 7, GETUTCDATE()),
+                    ${VN_NOW},
                     DATEADD(MINUTE, DATEDIFF(MINUTE, '00:00:00', CAST(@GioBatDau AS TIME)), CAST(@NgayTap AS DATETIME))
                 ) AS SoPhutConLai
             `);
@@ -475,7 +481,6 @@ app.post('/api/pt/calam', async (req, res) => {
             return res.status(400).json({ message: 'Không thể tạo ca tập trong quá khứ!' });
         }
 
-        // 2) Chặn trùng khung giờ của cùng 1 PT trong ngày đó
         const overlapCheck = await pool.request()
             .input('MaND_PT', sql.Int, MaND_PT)
             .input('NgayTap', sql.Date, NgayTap)
@@ -494,7 +499,6 @@ app.post('/api/pt/calam', async (req, res) => {
             return res.status(400).json({ message: 'Khung giờ này bị trùng với một ca tập khác bạn đã tạo!' });
         }
 
-        // 3) Thêm ca tập mới vào bảng PhienLichTapPT
         await pool.request()
             .input('MaND_PT', sql.Int, MaND_PT)
             .input('NgayTap', sql.Date, NgayTap)
@@ -517,7 +521,7 @@ app.post('/api/pt/calam', async (req, res) => {
 app.delete('/api/pt/calam/:maCaTap', async (req, res) => {
     try {
         const maCaTap = parseInt(req.params.maCaTap, 10);
-        const pool = await poolPromise;
+        const pool = await getPool();
 
         const checkRes = await pool.request()
             .input('MaCaTap', sql.Int, maCaTap)
@@ -530,7 +534,6 @@ app.delete('/api/pt/calam/:maCaTap', async (req, res) => {
             return res.status(400).json({ message: 'Không thể xóa ca đã có hội viên đặt!' });
         }
 
-        // Xóa lịch sử booking đã hủy (nếu có) trước để không vướng khóa ngoại
         await pool.request()
             .input('MaCaTap', sql.Int, maCaTap)
             .query("DELETE FROM DatLichPT WHERE MaCaTap = @MaCaTap AND TrangThaiBooking = N'Đã hủy'");
@@ -549,7 +552,7 @@ app.delete('/api/pt/calam/:maCaTap', async (req, res) => {
 app.put('/api/pt/hoanthanh/:maDatLich', async (req, res) => {
     try {
         const maDatLich = parseInt(req.params.maDatLich, 10);
-        const pool = await poolPromise;
+        const pool = await getPool();
 
         const result = await pool.request()
             .input('MaDatLich', sql.Int, maDatLich)
@@ -569,12 +572,12 @@ app.put('/api/pt/hoanthanh/:maDatLich', async (req, res) => {
     }
 });
 
-// 17. HỘI VIÊN TÌM KIẾM LỊCH PT TRỐNG (lọc theo Tên PT và/hoặc Ngày tập)
+// 17. HỘI VIÊN TÌM KIẾM LỊCH PT TRỐNG (chỉ hiện các ca chưa quá giờ)
 app.get('/api/datlich/trong', async (req, res) => {
     try {
         const keyword = (req.query.keyword || '').trim();
         const ngayTap = (req.query.ngayTap || '').trim();
-        const pool = await poolPromise;
+        const pool = await getPool();
         const request = pool.request();
 
         let query = `
@@ -586,7 +589,7 @@ app.get('/api/datlich/trong', async (req, res) => {
             FROM PhienLichTapPT p
             JOIN NguoiDung pt ON p.MaND_PT = pt.MaND
             WHERE p.TrangThai = N'Trống'
-              AND DATEADD(MINUTE, DATEDIFF(MINUTE, '00:00:00', p.GioBatDau), CAST(p.NgayTap AS DATETIME)) > DATEADD(HOUR, 7, GETUTCDATE())
+              AND DATEADD(MINUTE, DATEDIFF(MINUTE, '00:00:00', p.GioBatDau), CAST(p.NgayTap AS DATETIME)) > ${VN_NOW}
         `;
 
         if (keyword !== '') {
@@ -606,20 +609,19 @@ app.get('/api/datlich/trong', async (req, res) => {
     }
 });
 
-// 18. HỘI VIÊN ĐẶT LỊCH PT (kiểm tra thẻ còn hạn + ca còn trống + không trùng giờ)
+// 18. HỘI VIÊN ĐẶT LỊCH PT
 app.post('/api/datlich', async (req, res) => {
     try {
         const { MaCaTap, MaND_HoiVien } = req.body;
-        const pool = await poolPromise;
+        const pool = await getPool();
 
-        // 1) Kiểm tra hội viên có thẻ còn hạn hay không
         const cardRes = await pool.request()
             .input('MaND', sql.Int, MaND_HoiVien)
             .query(`
                 SELECT TOP 1 MaThe
                 FROM TheHoiVien
                 WHERE MaND = @MaND
-                  AND NgayHetHan >= CAST(DATEADD(HOUR, 7, GETUTCDATE()) AS DATE)
+                  AND NgayHetHan >= ${VN_TODAY}
                   AND TrangThai <> N'Hết hạn'
             `);
 
@@ -629,14 +631,13 @@ app.post('/api/datlich', async (req, res) => {
             });
         }
 
-        // 2) Lấy thông tin ca tập và kiểm tra chưa qua giờ
         const slotRes = await pool.request()
             .input('MaCaTap', sql.Int, MaCaTap)
             .query(`
                 SELECT MaCaTap, NgayTap, GioBatDau, GioKetThuc, TrangThai,
                        DATEDIFF(
                            MINUTE,
-                           DATEADD(HOUR, 7, GETUTCDATE()),
+                           ${VN_NOW},
                            DATEADD(MINUTE, DATEDIFF(MINUTE, '00:00:00', GioBatDau), CAST(NgayTap AS DATETIME))
                        ) AS SoPhutConLai
                 FROM PhienLichTapPT
@@ -654,7 +655,6 @@ app.post('/api/datlich', async (req, res) => {
             return res.status(400).json({ message: 'Ca tập này đã quá giờ bắt đầu!' });
         }
 
-        // 3) Chặn hội viên đặt trùng khung giờ với lịch khác đang Chờ tập
         const memberOverlap = await pool.request()
             .input('MaND_HoiVien', sql.Int, MaND_HoiVien)
             .input('MaCaTap', sql.Int, MaCaTap)
@@ -674,7 +674,6 @@ app.post('/api/datlich', async (req, res) => {
             return res.status(400).json({ message: 'Bạn đã có một lịch tập PT khác bị trùng khung giờ này!' });
         }
 
-        // 4) Cập nhật ca tập sang Đã đặt (chống đặt trùng đồng thời)
         const updateSlot = await pool.request()
             .input('MaCaTap', sql.Int, MaCaTap)
             .query("UPDATE PhienLichTapPT SET TrangThai = N'Đã đặt' WHERE MaCaTap = @MaCaTap AND TrangThai = N'Trống'");
@@ -683,7 +682,6 @@ app.post('/api/datlich', async (req, res) => {
             return res.status(409).json({ message: 'Ca tập này vừa có người khác đặt!' });
         }
 
-        // 5) Tạo phiếu đặt lịch mới trong bảng DatLichPT
         await pool.request()
             .input('MaCaTap', sql.Int, MaCaTap)
             .input('MaND_HoiVien', sql.Int, MaND_HoiVien)
@@ -698,11 +696,11 @@ app.post('/api/datlich', async (req, res) => {
     }
 });
 
-// 19. Lấy danh sách lịch PT đã đặt của Hội viên
+// 19. Lấy danh sách lịch PT đã đặt của Hội viên (trả kèm SoPhutConLai)
 app.get('/api/datlich/hoivien/:maND', async (req, res) => {
     try {
         const maND = parseInt(req.params.maND, 10);
-        const pool = await poolPromise;
+        const pool = await getPool();
         const result = await pool.request()
             .input('MaND_HoiVien', sql.Int, maND)
             .query(`
@@ -710,7 +708,12 @@ app.get('/api/datlich/hoivien/:maND', async (req, res) => {
                        pt.HoTen AS TenPT, pt.SoDienThoai AS SdtPT,
                        CONVERT(VARCHAR(10), p.NgayTap, 23) AS NgayTap,
                        CONVERT(VARCHAR(5), p.GioBatDau, 108) AS GioBatDau,
-                       CONVERT(VARCHAR(5), p.GioKetThuc, 108) AS GioKetThuc
+                       CONVERT(VARCHAR(5), p.GioKetThuc, 108) AS GioKetThuc,
+                       DATEDIFF(
+                           MINUTE,
+                           ${VN_NOW},
+                           DATEADD(MINUTE, DATEDIFF(MINUTE, '00:00:00', p.GioBatDau), CAST(p.NgayTap AS DATETIME))
+                       ) AS SoPhutConLai
                 FROM DatLichPT d
                 JOIN PhienLichTapPT p ON d.MaCaTap = p.MaCaTap
                 JOIN NguoiDung pt ON p.MaND_PT = pt.MaND
@@ -724,12 +727,12 @@ app.get('/api/datlich/hoivien/:maND', async (req, res) => {
     }
 });
 
-// 20. HỘI VIÊN HỦY LỊCH PT (chỉ cho hủy trước giờ tập tối thiểu 2 tiếng = 120 phút)
+// 20. HỘI VIÊN HỦY LỊCH PT (tách rõ lỗi quá giờ và lỗi dưới 2 tiếng)
 app.put('/api/datlich/huy/:maDatLich', async (req, res) => {
     try {
         const maDatLich = parseInt(req.params.maDatLich, 10);
         const { MaND_HoiVien } = req.body;
-        const pool = await poolPromise;
+        const pool = await getPool();
 
         const bookingRes = await pool.request()
             .input('MaDatLich', sql.Int, maDatLich)
@@ -737,7 +740,7 @@ app.put('/api/datlich/huy/:maDatLich', async (req, res) => {
                 SELECT d.MaDatLich, d.MaCaTap, d.MaND_HoiVien, d.TrangThaiBooking,
                        DATEDIFF(
                            MINUTE,
-                           DATEADD(HOUR, 7, GETUTCDATE()),
+                           ${VN_NOW},
                            DATEADD(MINUTE, DATEDIFF(MINUTE, '00:00:00', p.GioBatDau), CAST(p.NgayTap AS DATETIME))
                        ) AS SoPhutConLai
                 FROM DatLichPT d
@@ -756,13 +759,17 @@ app.put('/api/datlich/huy/:maDatLich', async (req, res) => {
         if (booking.TrangThaiBooking !== 'Chờ tập') {
             return res.status(400).json({ message: 'Chỉ có thể hủy lịch đang ở trạng thái Chờ tập!' });
         }
+        if (booking.SoPhutConLai <= 0) {
+            return res.status(400).json({
+                message: 'Buổi tập đã bắt đầu hoặc đã qua giờ, không thể hủy!'
+            });
+        }
         if (booking.SoPhutConLai < 120) {
             return res.status(400).json({
                 message: 'Không thể hủy! Quy định chỉ cho phép hủy lịch trước giờ tập tối thiểu 2 tiếng.'
             });
         }
 
-        // Cập nhật booking sang Đã hủy và nhả ca tập về Trống
         await pool.request()
             .input('MaDatLich', sql.Int, maDatLich)
             .query("UPDATE DatLichPT SET TrangThaiBooking = N'Đã hủy' WHERE MaDatLich = @MaDatLich");
@@ -779,7 +786,7 @@ app.put('/api/datlich/huy/:maDatLich', async (req, res) => {
 
 const PORT = process.env.PORT || 5000;
 app.get('/', (req, res) => {
-  res.json({ status: 'OK', message: 'Gym Atony API is running!' });
+    res.json({ status: 'OK', message: 'Gym Atony API is running!' });
 });
 app.listen(PORT, () => {
     console.log(`Server đang chạy tại http://localhost:${PORT}`);

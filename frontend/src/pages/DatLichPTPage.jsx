@@ -13,16 +13,13 @@ export default function DatLichPTPage() {
   const [reload, setReload] = useState(0);
   const [msg, setMsg] = useState(null);
 
-  // State cho Tab 1: Tìm & Đặt lịch trống
   const [availableSlots, setAvailableSlots] = useState([]);
   const [ptKeyword, setPtKeyword] = useState('');
   const [dateFilter, setDateFilter] = useState('');
   const [searchFilter, setSearchFilter] = useState({ keyword: '', ngayTap: '' });
 
-  // State cho Tab 2: Lịch đã đặt của Hội viên
   const [myBookings, setMyBookings] = useState([]);
 
-  // Tải danh sách ca PT trống (có lọc)
   useEffect(() => {
     if (!isAllowed) return;
 
@@ -40,7 +37,6 @@ export default function DatLichPTPage() {
       .catch((err) => console.error(err));
   }, [isAllowed, searchFilter, reload]);
 
-  // Tải danh sách lịch PT đã đặt của hội viên này
   useEffect(() => {
     if (!isAllowed || !maND) return;
 
@@ -113,18 +109,42 @@ export default function DatLichPTPage() {
     return new Date(dateStr).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
   };
 
-  const getStatusStyle = (status) => {
-    if (status === 'Chờ tập') return { background: '#fef3c7', color: '#92400e' };
-    if (status === 'Hoàn thành') return { background: '#dcfce7', color: '#166534' };
-    return { background: '#fee2e2', color: '#991b1b' };
+  const renderBookingStatus = (b) => {
+    if (b.TrangThaiBooking === 'Hoàn thành') {
+      return { text: 'Hoàn thành', style: { background: '#dcfce7', color: '#166534' } };
+    }
+    if (b.TrangThaiBooking === 'Đã hủy') {
+      return { text: 'Đã hủy', style: { background: '#fee2e2', color: '#991b1b' } };
+    }
+    if (b.SoPhutConLai <= 0) {
+      return { text: 'Đã qua giờ', style: { background: '#e2e8f0', color: '#475569' } };
+    }
+    return { text: 'Chờ tập', style: { background: '#fef3c7', color: '#92400e' } };
+  };
+
+  const renderBookingAction = (b) => {
+    if (b.TrangThaiBooking !== 'Chờ tập') return '---';
+    if (b.SoPhutConLai <= 0) {
+      return <span style={{ color: '#64748b', fontSize: '13px' }}>Đã qua giờ tập</span>;
+    }
+    if (b.SoPhutConLai < 120) {
+      return <span style={{ color: '#b45309', fontSize: '13px' }}>Quá hạn hủy (&lt; 2h)</span>;
+    }
+    return (
+      <button
+        onClick={() => handleCancel(b.MaDatLich)}
+        style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}
+      >
+        Hủy lịch
+      </button>
+    );
   };
 
   return (
     <div>
       <h1>Đặt lịch Huấn luyện viên (PT)</h1>
 
-      {/* Thanh chuyển 2 tab */}
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '20px', borderBottom: '2px solid #e2e8f0', paddingBottom: '12px' }}>
+      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '20px', borderBottom: '2px solid #e2e8f0', paddingBottom: '12px' }}>
         <button onClick={() => setActiveTab('search')} style={tabBtnStyle(activeTab === 'search')}>
           1. Tìm & Đặt lịch PT trống ({availableSlots.length})
         </button>
@@ -133,7 +153,6 @@ export default function DatLichPTPage() {
         </button>
       </div>
 
-      {/* Thông báo chung */}
       {msg && (
         <div
           style={{
@@ -149,7 +168,6 @@ export default function DatLichPTPage() {
         </div>
       )}
 
-      {/* TAB 1: TÌM KIẾM & ĐẶT LỊCH TRỐNG */}
       {activeTab === 'search' && (
         <div>
           <form onSubmit={handleSearch} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '20px' }}>
@@ -210,7 +228,6 @@ export default function DatLichPTPage() {
         </div>
       )}
 
-      {/* TAB 2: LỊCH ĐÃ ĐẶT & HỦY LỊCH TRƯỚC 2 TIẾNG */}
       {activeTab === 'mybookings' && (
         <div>
           <p style={{ color: '#475569', fontSize: '14px', marginTop: 0 }}>
@@ -220,47 +237,41 @@ export default function DatLichPTPage() {
           {myBookings.length === 0 ? (
             <p style={{ color: '#64748b' }}>Bạn chưa đặt lịch tập PT nào.</p>
           ) : (
-            <table style={tableStyle}>
-              <thead>
-                <tr style={{ background: '#f1f5f9' }}>
-                  <th style={thTdStyle}>Mã đặt</th>
-                  <th style={thTdStyle}>Huấn luyện viên</th>
-                  <th style={thTdStyle}>Ngày tập</th>
-                  <th style={thTdStyle}>Khung giờ</th>
-                  <th style={thTdStyle}>Thời điểm đặt</th>
-                  <th style={thTdStyle}>Trạng thái</th>
-                  <th style={thTdStyle}>Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {myBookings.map((b) => (
-                  <tr key={b.MaDatLich}>
-                    <td style={thTdStyle}>#{b.MaDatLich}</td>
-                    <td style={thTdStyle}><strong>{b.TenPT}</strong><br /><small style={{ color: '#64748b' }}>{b.SdtPT}</small></td>
-                    <td style={thTdStyle}>{formatDateVN(b.NgayTap)}</td>
-                    <td style={thTdStyle}>{b.GioBatDau} - {b.GioKetThuc}</td>
-                    <td style={thTdStyle}>{formatDateTimeVN(b.NgayDat)}</td>
-                    <td style={thTdStyle}>
-                      <span style={{ ...getStatusStyle(b.TrangThaiBooking), padding: '4px 10px', borderRadius: '12px', fontSize: '13px', fontWeight: 'bold' }}>
-                        {b.TrangThaiBooking}
-                      </span>
-                    </td>
-                    <td style={thTdStyle}>
-                      {b.TrangThaiBooking === 'Chờ tập' ? (
-                        <button
-                          onClick={() => handleCancel(b.MaDatLich)}
-                          style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '6px 12px', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}
-                        >
-                          Hủy lịch
-                        </button>
-                      ) : (
-                        '---'
-                      )}
-                    </td>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={tableStyle}>
+                <thead>
+                  <tr style={{ background: '#f1f5f9' }}>
+                    <th style={thTdStyle}>STT</th>
+                    <th style={thTdStyle}>Huấn luyện viên</th>
+                    <th style={thTdStyle}>Ngày tập</th>
+                    <th style={thTdStyle}>Khung giờ</th>
+                    <th style={thTdStyle}>Thời điểm đặt</th>
+                    <th style={thTdStyle}>Trạng thái</th>
+                    <th style={thTdStyle}>Thao tác</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {myBookings.map((b, idx) => {
+                    const statusInfo = renderBookingStatus(b);
+                    return (
+                      <tr key={b.MaDatLich}>
+                        <td style={thTdStyle}>{idx + 1}</td>
+                        <td style={thTdStyle}><strong>{b.TenPT}</strong><br /><small style={{ color: '#64748b' }}>{b.SdtPT}</small></td>
+                        <td style={thTdStyle}>{formatDateVN(b.NgayTap)}</td>
+                        <td style={thTdStyle}>{b.GioBatDau} - {b.GioKetThuc}</td>
+                        <td style={thTdStyle}>{formatDateTimeVN(b.NgayDat)}</td>
+                        <td style={thTdStyle}>
+                          <span style={{ ...statusInfo.style, padding: '4px 10px', borderRadius: '12px', fontSize: '13px', fontWeight: 'bold' }}>
+                            {statusInfo.text}
+                          </span>
+                        </td>
+                        <td style={thTdStyle}>{renderBookingAction(b)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}
