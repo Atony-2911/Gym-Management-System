@@ -1,7 +1,61 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
+import { Html5QrcodeScanner } from 'html5-qrcode';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+
+// Component khung Camera quét mã QR
+function QrScannerBox({ onScan, onClose }) {
+  const onScanRef = useRef(onScan);
+
+  useEffect(() => {
+    onScanRef.current = onScan;
+  }, [onScan]);
+
+  useEffect(() => {
+    let daQuet = false;
+    const container = document.getElementById('qr-reader');
+    if (container) container.innerHTML = '';
+
+    const scanner = new Html5QrcodeScanner(
+      'qr-reader',
+      { fps: 10, qrbox: { width: 220, height: 220 } },
+      false
+    );
+
+    scanner.render(
+      (decodedText) => {
+        if (daQuet) return; // Chặn quét lặp liên tiếp gây Check-in rồi Check-out ngay lập tức
+        daQuet = true;
+        scanner.clear().catch(() => {});
+        onScanRef.current(decodedText);
+      },
+      () => {
+        // Bỏ qua khung hình chưa có mã QR
+      }
+    );
+
+    return () => {
+      scanner.clear().catch(() => {});
+    };
+  }, []);
+
+  return (
+    <div style={{ marginTop: '16px', padding: '16px', border: '2px dashed #2563eb', borderRadius: '8px', background: '#f8fafc', maxWidth: '420px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+        <strong style={{ color: '#1e40af' }}>Đưa mã QR thẻ hội viên vào khung</strong>
+        <button
+          type="button"
+          onClick={onClose}
+          style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '5px 10px', borderRadius: '5px', cursor: 'pointer', fontSize: '13px' }}
+        >
+          Đóng Camera
+        </button>
+      </div>
+      <div id="qr-reader" style={{ width: '100%' }}></div>
+    </div>
+  );
+}
 
 export default function LeTanPage() {
   const userStr = localStorage.getItem('user');
@@ -11,10 +65,11 @@ export default function LeTanPage() {
   const [activeTab, setActiveTab] = useState('checkin');
   const [reload, setReload] = useState(0);
 
-  // State cho Check-in / Check-out
+  // State cho Check-in / Check-out + Camera QR
   const [maTheInput, setMaTheInput] = useState('');
   const [checkInMsg, setCheckInMsg] = useState(null);
   const [history, setHistory] = useState([]);
+  const [showScanner, setShowScanner] = useState(false);
 
   // State cho Lập hóa đơn
   const [members, setMembers] = useState([]);
@@ -68,15 +123,14 @@ export default function LeTanPage() {
     return <Navigate to="/login" replace />;
   }
 
-  // Xử lý Check-in / Check-out
-  const handleCheckInOut = async (e) => {
-    e.preventDefault();
+  // Hàm gọi API Check-in / Check-out (dùng chung cho cả nhập tay và quét Camera QR)
+  const submitCheckIn = async (maTheValue) => {
     setCheckInMsg(null);
     try {
       const res = await fetch(`${API_URL}/api/letan/checkin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ MaThe: maTheInput }),
+        body: JSON.stringify({ MaThe: maTheValue }),
       });
       const data = await res.json();
       setCheckInMsg({ ok: res.ok, text: data.message || data.error });
@@ -87,6 +141,20 @@ export default function LeTanPage() {
     } catch {
       setCheckInMsg({ ok: false, text: 'Lỗi kết nối máy chủ!' });
     }
+  };
+
+  // Xử lý khi nhập tay và bấm Xác nhận
+  const handleCheckInOut = (e) => {
+    e.preventDefault();
+    submitCheckIn(maTheInput);
+  };
+
+  // Xử lý khi Camera đọc được mã QR
+  const handleQrScanned = (decodedText) => {
+    const cleanCode = decodedText.trim();
+    setShowScanner(false); // Tự tắt camera ngay sau khi quét xong 1 lượt
+    setMaTheInput(cleanCode);
+    submitCheckIn(cleanCode);
   };
 
   // Xử lý Lập hóa đơn & Gia hạn
@@ -134,10 +202,22 @@ export default function LeTanPage() {
         <button onClick={() => setActiveTab('checkin')} style={tabBtnStyle(activeTab === 'checkin')}>
           1. Check-in / Check-out (Quét mã thẻ)
         </button>
-        <button onClick={() => setActiveTab('hoadon')} style={tabBtnStyle(activeTab === 'hoadon')}>
+        <button
+          onClick={() => {
+            setShowScanner(false);
+            setActiveTab('hoadon');
+          }}
+          style={tabBtnStyle(activeTab === 'hoadon')}
+        >
           2. Lập Hóa đơn & Gia hạn thẻ
         </button>
-        <button onClick={() => setActiveTab('the')} style={tabBtnStyle(activeTab === 'the')}>
+        <button
+          onClick={() => {
+            setShowScanner(false);
+            setActiveTab('the');
+          }}
+          style={tabBtnStyle(activeTab === 'the')}
+        >
           3. Tìm kiếm Thẻ hội viên
         </button>
       </div>
@@ -148,19 +228,43 @@ export default function LeTanPage() {
           <div style={cardStyle}>
             <h3 style={{ marginTop: 0 }}>Quét mã QR / Nhập Mã thẻ hội viên</h3>
             <p style={{ color: '#475569', fontSize: '14px' }}>
-              Máy quét QR sẽ tự điền Mã thẻ vào ô bên dưới. Nếu thẻ đang ở ngoài sẽ tự Check-in; nếu đang trong phòng sẽ tự Check-out.
+              Có thể nhập trực tiếp Mã thẻ, dùng máy quét QR tại quầy, hoặc bấm nút mở Camera bên dưới để quét mã QR thẻ Online.
             </p>
-            <form onSubmit={handleCheckInOut} style={{ display: 'flex', gap: '10px', maxWidth: '450px' }}>
+
+            <form onSubmit={handleCheckInOut} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
               <input
                 type="number"
                 placeholder="Nhập Mã thẻ (VD: 1 hoặc 2)..."
                 value={maTheInput}
                 onChange={(e) => setMaTheInput(e.target.value)}
                 required
-                style={inputStyle}
+                style={{ ...inputStyle, maxWidth: '280px' }}
               />
               <button type="submit" style={primaryBtnStyle}>Xác nhận</button>
+              <button
+                type="button"
+                onClick={() => setShowScanner((prev) => !prev)}
+                style={{
+                  padding: '10px 16px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  background: showScanner ? '#64748b' : '#16a34a',
+                  color: '#fff',
+                  fontWeight: 'bold',
+                  cursor: 'pointer',
+                }}
+              >
+                {showScanner ? 'Tắt Camera' : 'Mở Camera quét QR'}
+              </button>
             </form>
+
+            {/* Khung Camera quét QR */}
+            {showScanner && (
+              <QrScannerBox
+                onScan={handleQrScanned}
+                onClose={() => setShowScanner(false)}
+              />
+            )}
 
             {checkInMsg && (
               <div
