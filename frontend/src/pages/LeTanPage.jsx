@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { Html5QrcodeScanner } from 'html5-qrcode';
+import QrPaymentModal from '../components/QrPaymentModal';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
@@ -62,6 +63,7 @@ export default function LeTanPage() {
 
   const [activeTab, setActiveTab] = useState('checkin');
   const [reload, setReload] = useState(0);
+  const [qrPayment, setQrPayment] = useState(null);
 
   // Tab 1: Check-in / Check-out Hội viên + Camera QR
   const [maTheInput, setMaTheInput] = useState('');
@@ -166,45 +168,79 @@ export default function LeTanPage() {
   };
 
   const handleCreateInvoice = async (e) => {
-    e.preventDefault();
-    setInvoiceMsg('');
-    try {
-      const res = await fetch(`${API_URL}/api/letan/hoadon`, {
+  e.preventDefault();
+  setInvoiceMsg('');
+  try {
+    if (paymentMethod === 'Chuyển khoản') {
+      const res = await fetch(`${API_URL}/api/thanhtoan/tao-qr`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           MaND_Mua: Number(selectedMember),
           MaGoi: Number(selectedPackage),
-          PhuongThucThanhToan: paymentMethod,
+          isWalkIn: false,
         }),
       });
       const data = await res.json();
-      setInvoiceMsg(data.message || data.error);
-      if (res.ok) {
-        setSelectedMember('');
-        setSelectedPackage('');
-        setReload((r) => r + 1);
+      if (!res.ok) {
+        setInvoiceMsg(data.message || data.error || 'Không tạo được mã QR!');
+        return;
       }
-    } catch {
-      setInvoiceMsg('Lỗi kết nối máy chủ!');
+      setQrPayment({ ...data, source: 'hoadon' });
+      return;
     }
-  };
 
-  const handleSellDayPass = async () => {
-    setWalkInMsg(null);
-    try {
-      const res = await fetch(`${API_URL}/api/letan/vanglai`, {
+    const res = await fetch(`${API_URL}/api/letan/hoadon`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        MaND_Mua: Number(selectedMember),
+        MaGoi: Number(selectedPackage),
+        PhuongThucThanhToan: paymentMethod,
+      }),
+    });
+    const data = await res.json();
+    setInvoiceMsg(data.message || data.error);
+    if (res.ok) {
+      setSelectedMember('');
+      setSelectedPackage('');
+      setReload((r) => r + 1);
+    }
+  } catch {
+    setInvoiceMsg('Lỗi kết nối máy chủ!');
+  }
+};
+
+const handleSellDayPass = async () => {
+  setWalkInMsg(null);
+  try {
+    if (guestPayment === 'Chuyển khoản') {
+      const res = await fetch(`${API_URL}/api/thanhtoan/tao-qr`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ PhuongThucThanhToan: guestPayment }),
+        body: JSON.stringify({ isWalkIn: true }),
       });
       const data = await res.json();
-      setWalkInMsg({ ok: res.ok, text: data.message || data.error });
-      if (res.ok) setReload((r) => r + 1);
-    } catch {
-      setWalkInMsg({ ok: false, text: 'Lỗi kết nối máy chủ!' });
+      if (!res.ok) {
+        setWalkInMsg({ ok: false, text: data.message || data.error || 'Không tạo được mã QR!' });
+        return;
+      }
+      setQrPayment({ ...data, source: 'vanglai' });
+      return;
     }
-  };
+
+    const res = await fetch(`${API_URL}/api/letan/vanglai`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ PhuongThucThanhToan: guestPayment }),
+    });
+    const data = await res.json();
+    setWalkInMsg({ ok: res.ok, text: data.message || data.error });
+    if (res.ok) setReload((r) => r + 1);
+  } catch {
+    setWalkInMsg({ ok: false, text: 'Lỗi kết nối máy chủ!' });
+  }
+};
 
   const handleWalkInCheckOut = async (maCheckIn) => {
     setWalkInMsg(null);
@@ -596,6 +632,24 @@ export default function LeTanPage() {
           )}
         </div>
       )}
+      {/* Khung hiển thị mã VietQR chuyển khoản tự động */}
+   <QrPaymentModal
+     paymentData={qrPayment}
+     onClose={() => setQrPayment(null)}
+     onSuccess={(info) => {
+       setReload((r) => r + 1);
+       if (info.source === 'hoadon') {
+         setSelectedMember('');
+         setSelectedPackage('');
+         setInvoiceMsg(`Đã nhận chuyển khoản ${Number(info.soTien).toLocaleString('vi-VN')} VNĐ (${info.maGiaoDich}) và tự động gia hạn thẻ thành công!`);
+       } else {
+         setWalkInMsg({
+           ok: true,
+           text: `Đã nhận chuyển khoản vé ngày ${Number(info.soTien).toLocaleString('vi-VN')} VNĐ (${info.maGiaoDich}) và Check-in thành công!`,
+         });
+       }
+     }}
+   />
     </div>
   );
 }

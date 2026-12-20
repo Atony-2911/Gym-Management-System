@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 
@@ -31,19 +31,18 @@ export default function HoiVienPage() {
       });
   }, [isAllowed, maND]);
 
-  // Chặn người chưa đăng nhập hoặc không phải Hội viên
   if (!isAllowed) {
     return <Navigate to="/login" replace />;
   }
 
- const formatDate = (dateStr) => {
-  if (!dateStr) return '---';
-  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-    const [y, m, d] = dateStr.split('-');
-    return `${d}/${m}/${y}`;
-  }
-  return new Date(dateStr).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
-};
+  const formatDate = (dateStr) => {
+    if (!dateStr) return '---';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+      const [y, m, d] = dateStr.split('-');
+      return `${d}/${m}/${y}`;
+    }
+    return new Date(dateStr).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+  };
 
   const formatDateTimeVN = (dateStr) => {
     if (!dateStr) return 'Đang tập trong phòng';
@@ -64,7 +63,7 @@ export default function HoiVienPage() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '24px' }}>
                 {/* Thông tin bên trái */}
                 <div style={{ flex: 1, minWidth: '260px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '12px', flexWrap: 'wrap' }}>
                     <h2 style={{ margin: 0, color: '#0f172a' }}>Thẻ Hội Viên Online</h2>
                     <span
                       style={{
@@ -92,10 +91,19 @@ export default function HoiVienPage() {
                       </span>
                     ) : (
                       <span style={{ color: '#dc2626', marginLeft: '8px', fontWeight: 'bold' }}>
-                        (Đã hết hạn — Vui lòng gia hạn tại Quầy Lễ tân)
+                        (Đã hết hạn — Vui lòng gia hạn)
                       </span>
                     )}
                   </p>
+
+                  <div style={{ marginTop: '14px' }}>
+                    <Link
+                      to="/"
+                      style={{ display: 'inline-block', padding: '9px 16px', background: '#16a34a', color: '#fff', textDecoration: 'none', borderRadius: '6px', fontWeight: 'bold', fontSize: '14px' }}
+                    >
+                      + Gia hạn gói tập Online (Quét QR)
+                    </Link>
+                  </div>
                 </div>
 
                 {/* Mã QR bên phải */}
@@ -115,13 +123,16 @@ export default function HoiVienPage() {
               </div>
             ) : (
               <div style={{ padding: '12px', background: '#fef9c3', border: '1px solid #fde047', borderRadius: '6px', color: '#854d0e' }}>
-                <strong>Bạn chưa có thẻ hội viên!</strong> Vui lòng đến Quầy Lễ tân để mua gói tập và kích hoạt thẻ Online.
+                <strong>Bạn chưa có thẻ hội viên!</strong> Vui lòng mua gói tập tại Quầy Lễ tân hoặc{' '}
+                <Link to="/" style={{ color: '#1d4ed8', fontWeight: 'bold' }}>
+                  Mua gói Online bằng QR ngay →
+                </Link>
               </div>
             )}
           </div>
 
           {/* KHỐI 2: TAB LỊCH SỬ HÓA ĐƠN & LỊCH SỬ CHECK-IN */}
-          <div style={{ display: 'flex', gap: '10px', marginTop: '28px', marginBottom: '16px', borderBottom: '2px solid #e2e8f0', paddingBottom: '12px' }}>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '28px', marginBottom: '16px', borderBottom: '2px solid #e2e8f0', paddingBottom: '12px' }}>
             <button onClick={() => setActiveTab('invoices')} style={tabBtnStyle(activeTab === 'invoices')}>
               Lịch sử Hóa đơn ({invoices.length})
             </button>
@@ -135,32 +146,34 @@ export default function HoiVienPage() {
             invoices.length === 0 ? (
               <p style={{ color: '#64748b' }}>Bạn chưa có hóa đơn đăng ký gói tập nào.</p>
             ) : (
-              <table style={tableStyle}>
-                <thead>
-                  <tr style={{ background: '#f1f5f9' }}>
-                    <th style={thTdStyle}>Mã HĐ</th>
-                    <th style={thTdStyle}>Tên gói tập</th>
-                    <th style={thTdStyle}>Thời hạn</th>
-                    <th style={thTdStyle}>Ngày mua</th>
-                    <th style={thTdStyle}>Thanh toán</th>
-                    <th style={thTdStyle}>Tổng tiền</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {invoices.map((hd) => (
-                    <tr key={hd.MaHoaDon}>
-                      <td style={thTdStyle}>#{hd.MaHoaDon}</td>
-                      <td style={thTdStyle}><strong>{hd.TenGoi}</strong></td>
-                      <td style={thTdStyle}>{hd.ThoiHanThang} tháng</td>
-                      <td style={thTdStyle}>{formatDate(hd.NgayMua)}</td>
-                      <td style={thTdStyle}>{hd.PhuongThucThanhToan}</td>
-                      <td style={{ ...thTdStyle, color: '#dc2626', fontWeight: 'bold' }}>
-                        {Number(hd.TongTien).toLocaleString('vi-VN')} VNĐ
-                      </td>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={tableStyle}>
+                  <thead>
+                    <tr style={{ background: '#f1f5f9' }}>
+                      <th style={thTdStyle}>STT</th>
+                      <th style={thTdStyle}>Tên gói tập</th>
+                      <th style={thTdStyle}>Thời hạn</th>
+                      <th style={thTdStyle}>Ngày mua</th>
+                      <th style={thTdStyle}>Thanh toán</th>
+                      <th style={thTdStyle}>Tổng tiền</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {invoices.map((hd, idx) => (
+                      <tr key={hd.MaHoaDon}>
+                        <td style={thTdStyle}>{idx + 1}</td>
+                        <td style={thTdStyle}><strong>{hd.TenGoi}</strong></td>
+                        <td style={thTdStyle}>{hd.ThoiHanThang} tháng</td>
+                        <td style={thTdStyle}>{formatDate(hd.NgayMua)}</td>
+                        <td style={thTdStyle}>{hd.PhuongThucThanhToan}</td>
+                        <td style={{ ...thTdStyle, color: '#dc2626', fontWeight: 'bold' }}>
+                          {Number(hd.TongTien).toLocaleString('vi-VN')} VNĐ
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )
           )}
 
@@ -169,28 +182,30 @@ export default function HoiVienPage() {
             checkins.length === 0 ? (
               <p style={{ color: '#64748b' }}>Chưa có lượt Check-in nào được ghi nhận.</p>
             ) : (
-              <table style={tableStyle}>
-                <thead>
-                  <tr style={{ background: '#f1f5f9' }}>
-                    <th style={thTdStyle}>Mã lượt</th>
-                    <th style={thTdStyle}>Mã thẻ</th>
-                    <th style={thTdStyle}>Thời gian vào</th>
-                    <th style={thTdStyle}>Thời gian ra</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {checkins.map((c) => (
-                    <tr key={c.MaCheckIn}>
-                      <td style={thTdStyle}>#{c.MaCheckIn}</td>
-                      <td style={thTdStyle}><strong>#{c.MaThe}</strong></td>
-                      <td style={thTdStyle}>{formatDateTimeVN(c.ThoiGianVao)}</td>
-                      <td style={{ ...thTdStyle, color: c.ThoiGianRa ? '#0f172a' : '#16a34a', fontWeight: c.ThoiGianRa ? 'normal' : 'bold' }}>
-                        {formatDateTimeVN(c.ThoiGianRa)}
-                      </td>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={tableStyle}>
+                  <thead>
+                    <tr style={{ background: '#f1f5f9' }}>
+                      <th style={thTdStyle}>STT</th>
+                      <th style={thTdStyle}>Mã thẻ</th>
+                      <th style={thTdStyle}>Thời gian vào</th>
+                      <th style={thTdStyle}>Thời gian ra</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {checkins.map((c, idx) => (
+                      <tr key={c.MaCheckIn}>
+                        <td style={thTdStyle}>{idx + 1}</td>
+                        <td style={thTdStyle}><strong>#{c.MaThe}</strong></td>
+                        <td style={thTdStyle}>{formatDateTimeVN(c.ThoiGianVao)}</td>
+                        <td style={{ ...thTdStyle, color: c.ThoiGianRa ? '#0f172a' : '#16a34a', fontWeight: c.ThoiGianRa ? 'normal' : 'bold' }}>
+                          {formatDateTimeVN(c.ThoiGianRa)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )
           )}
         </>

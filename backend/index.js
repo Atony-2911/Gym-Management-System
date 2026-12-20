@@ -378,7 +378,7 @@ app.get('/api/hoivien/tongquan/:maND', async (req, res) => {
                        hd.NgayMua, hd.TongTien, hd.PhuongThucThanhToan
                 FROM HoaDonDangKy hd
                 JOIN DanhMucGoiTap gt ON hd.MaGoi = gt.MaGoi
-                WHERE hd.MaND_Mua = @MaND
+                WHERE hd.MaND_Mua = @MaND AND hd.TrangThaiThanhToan = N'Đã thanh toán'
                 ORDER BY hd.MaHoaDon DESC
             `);
 
@@ -814,6 +814,7 @@ app.get('/api/letan/vanglai', async (req, res) => {
             JOIN NguoiDung nd ON hd.MaND_Mua = nd.MaND
             WHERE nd.Email = 'vanglai@gym.com'
               AND CAST(DATEADD(HOUR, 7, hd.NgayMua) AS DATE) = ${VN_TODAY}
+              AND hd.TrangThaiThanhToan = N'Đã thanh toán'
         `);
 
         const activeRes = await pool.request().query(`
@@ -929,6 +930,7 @@ app.get('/api/admin/thongke', async (req, res) => {
                 ISNULL(SUM(CASE WHEN CAST(DATEADD(HOUR, 7, NgayMua) AS DATE) = ${VN_TODAY} THEN TongTien ELSE 0 END), 0) AS DoanhThuHomNay,
                 COUNT(*) AS TongHoaDon
             FROM HoaDonDangKy
+            WHERE TrangThaiThanhToan = N'Đã thanh toán'
         `);
 
         const memberRes = await pool.request().query(`
@@ -955,6 +957,7 @@ app.get('/api/admin/thongke', async (req, res) => {
             FROM HoaDonDangKy hd
             JOIN NguoiDung nd ON hd.MaND_Mua = nd.MaND
             JOIN DanhMucGoiTap gt ON hd.MaGoi = gt.MaGoi
+            WHERE hd.TrangThaiThanhToan = N'Đã thanh toán'
             ORDER BY hd.MaHoaDon DESC
         `);
 
@@ -1057,6 +1060,255 @@ app.delete('/api/admin/users/:id', async (req, res) => {
             });
         }
         res.status(500).json({ error: err.message });
+    }
+});
+
+// ==================== THANH TOÁN VIETQR TỰ ĐỘNG (SEPAY - BIDV) ====================
+
+// 28. Tạo đơn chờ thanh toán & sinh link mã VietQR điền sẵn số tiền + nội dung
+app.post('/api/thanhtoan/tao-qr', async (req, res) => {
+    try {
+        const { MaND_Mua, MaGoi, isWalkIn } = req.body;
+        const bankCode = (process.env.SEPAY_BANK_CODE || 'BIDV').trim();
+        const bankAccount = (process.env.SEPAY_BANK_ACCOUNT || '').trim();
+        const accountName = (process.env.SEPAY_ACCOUNT_NAME || '').trim();
+
+        if (!bankAccount) {
+            return res.status(500).json({
+                message: 'Chưa cấu hình số tài khoản SEPAY_BANK_ACCOUNT trong biến môi trường!'
+            });
+        }
+
+        const pool = await getPool();
+        let targetMaND = Number(MaND_Mua);
+        let targetMaGoi = Number(MaGoi);
+        let giaTien = 0;
+        let tenGoi = '';
+
+        if (isWalkIn) {
+            // Lấy tài khoản đại diện Khách vãng lai + Gói vé ngày
+            const guestRes = await pool.request().query(`
+                SELECT TOP 1 nd.MaND
+                FROM NguoiDung nd
+                JOIN TheHoiVien t ON nd.MaND = t.MaND
+                WHERE nd.Email = 'vanglai@gym.com'
+            `);
+            const pkgRes = await pool.request().query(`
+                SELECT TOP 1 MaGoi, TenGoi, GiaTien
+                FROM DanhMucGoiTap
+                WHERE ThoiHanThang = 0
+                ORDER BY MaGoi ASC
+            `);
+
+            if (guestRes.recordset.length === 0 || pkgRes.recordset.length === 0) {
+                return res.status(400).json({ message: 'Chưa cấu hình dữ liệu gói Vé ngày hoặc thẻ Khách vãng lai!' });
+            }
+            targetMaND = guestRes.recordset[0].MaND;
+            targetMaGoi = pkgRes.recordset[0].MaGoi;
+            giaTien = Number(pkgRes.recordset[0].GiaTien);
+            tenGoi = pkgRes.recordset[0].TenGoi;
+        } else {
+            if (!targetMaND || !targetMaGoi) {
+                return res.status(400).json({ message: 'Thiếu thông tin hội viên hoặc gói tập!' });
+            }
+            const pkgRes = await pool.request()
+                .input('MaGoi', sql.Int, targetMaGoi)
+                .query('SELECT MaGoi, TenGoi, GiaTien FROM DanhMucGoiTap WHERE MaGoi = @MaGoi');
+
+            if (pkgRes.recordset.length === 0) {
+                return res.status(404).json({ message: 'Không tìm thấy gói tập!' });
+            }
+            giaTien = Number(pkgRes.recordset[0].GiaTien);
+            tenGoi = pkgRes.recordset[0].TenGoi;
+        }
+
+        // 1) Tạo hóa đơn ở trạng thái "Chờ thanh toán" và lấy ngay MaHoaDon vừa sinh
+        const insertRes = await pool.request()
+            .input('MaND_Mua', sql.Int, targetMaND)
+            .input('MaGoi', sql.Int, targetMaGoi)
+            .input('TongTien', sql.Decimal(18, 0), giaTien)
+            .query(`
+                INSERT INTO HoaDonDangKy (MaND_Mua, MaGoi, NgayMua, TongTien, PhuongThucThanhToan, TrangThaiThanhToan)
+                OUTPUT INSERTED.MaHoaDon
+                VALUES (@MaND_Mua, @MaGoi, GETUTCDATE(), @TongTien, N'Chuyển khoản QR', N'Chờ thanh toán')
+            `);
+
+        const maHoaDon = insertRes.recordset[0].MaHoaDon;
+        const maGiaoDich = `GYM${maHoaDon}`;
+
+        // 2) Cập nhật mã nội dung chuyển khoản duy nhất vào hóa đơn
+        await pool.request()
+            .input('MaHoaDon', sql.Int, maHoaDon)
+            .input('MaGiaoDich', sql.VarChar, maGiaoDich)
+            .query('UPDATE HoaDonDangKy SET MaGiaoDich = @MaGiaoDich WHERE MaHoaDon = @MaHoaDon');
+
+        // 3) Tạo link ảnh VietQR chuẩn SePay (tự điền STK + Số tiền + Nội dung)
+        const qrUrl = `https://qr.sepay.vn/img?acc=${encodeURIComponent(bankAccount)}&bank=${encodeURIComponent(bankCode)}&amount=${giaTien}&des=${encodeURIComponent(maGiaoDich)}&template=compact`;
+
+        res.status(201).json({
+            maHoaDon,
+            maGiaoDich,
+            soTien: giaTien,
+            tenGoi,
+            bankCode,
+            bankAccount,
+            accountName,
+            qrUrl
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 29. Frontend gọi kiểm tra định kỳ xem hóa đơn đã được Webhook xác nhận chưa
+app.get('/api/thanhtoan/trangthai/:maHoaDon', async (req, res) => {
+    try {
+        const maHoaDon = parseInt(req.params.maHoaDon, 10);
+        if (isNaN(maHoaDon)) {
+            return res.status(400).json({ message: 'Mã hóa đơn không hợp lệ!' });
+        }
+
+        const pool = await getPool();
+        const result = await pool.request()
+            .input('MaHoaDon', sql.Int, maHoaDon)
+            .query('SELECT MaHoaDon, MaGiaoDich, TongTien, TrangThaiThanhToan FROM HoaDonDangKy WHERE MaHoaDon = @MaHoaDon');
+
+        if (result.recordset.length === 0) {
+            return res.status(404).json({ message: 'Không tìm thấy hóa đơn!' });
+        }
+
+        const hd = result.recordset[0];
+        res.json({
+            paid: hd.TrangThaiThanhToan === 'Đã thanh toán',
+            status: hd.TrangThaiThanhToan,
+            maGiaoDich: hd.MaGiaoDich
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+// 30. WEBHOOK SEPAY: Tự động nhận biến động số dư BIDV -> chốt hóa đơn -> gia hạn thẻ / check-in
+app.post('/api/sepay/webhook', async (req, res) => {
+    try {
+        // 1) Kiểm tra API Key do SePay gửi trong Header Authorization
+        const expectedKey = (process.env.SEPAY_API_KEY || '').trim();
+        if (expectedKey) {
+            const authHeader = String(req.headers['authorization'] || '');
+            const providedKey = authHeader.replace(/^Apikey\s+/i, '').trim();
+            if (providedKey !== expectedKey) {
+                return res.status(401).json({ success: false, message: 'Sai API Key SePay!' });
+            }
+        }
+
+        const { transferType, transferAmount, content, description } = req.body;
+
+        // Chỉ xử lý giao dịch tiền vào
+        if (transferType && transferType !== 'in') {
+            return res.status(200).json({ success: true, message: 'Bỏ qua giao dịch tiền ra' });
+        }
+
+        // 2) Tách mã đơn dạng GYM<số> từ nội dung chuyển khoản
+        const rawContent = `${content || ''} ${description || ''}`;
+        const match = rawContent.match(/GYM(\d+)/i);
+        if (!match) {
+            return res.status(200).json({ success: true, message: 'Không tìm thấy mã đơn GYM trong nội dung' });
+        }
+
+        const maHoaDon = parseInt(match[1], 10);
+        const amountReceived = Number(transferAmount || 0);
+        const pool = await getPool();
+
+        // 3) Tìm hóa đơn tương ứng trong DB
+        const invRes = await pool.request()
+            .input('MaHoaDon', sql.Int, maHoaDon)
+            .query(`
+                SELECT hd.MaHoaDon, hd.MaND_Mua, hd.TongTien, hd.TrangThaiThanhToan,
+                       gt.ThoiHanThang, nd.Email
+                FROM HoaDonDangKy hd
+                JOIN DanhMucGoiTap gt ON hd.MaGoi = gt.MaGoi
+                JOIN NguoiDung nd ON hd.MaND_Mua = nd.MaND
+                WHERE hd.MaHoaDon = @MaHoaDon
+            `);
+
+        if (invRes.recordset.length === 0) {
+            return res.status(200).json({ success: true, message: 'Không tìm thấy hóa đơn tương ứng' });
+        }
+
+        const inv = invRes.recordset[0];
+        if (inv.TrangThaiThanhToan === 'Đã thanh toán') {
+            return res.status(200).json({ success: true, message: 'Hóa đơn đã được xác nhận trước đó' });
+        }
+
+        // Kiểm tra số tiền khách chuyển có đủ giá gói tập không
+        if (amountReceived < Number(inv.TongTien)) {
+            return res.status(200).json({ success: true, message: 'Số tiền chuyển chưa đủ giá trị hóa đơn' });
+        }
+
+        // 4) Cập nhật trạng thái sang Đã thanh toán (chống chạy lặp nếu SePay gọi lại)
+        const updateInv = await pool.request()
+            .input('MaHoaDon', sql.Int, maHoaDon)
+            .query(`
+                UPDATE HoaDonDangKy
+                SET TrangThaiThanhToan = N'Đã thanh toán'
+                WHERE MaHoaDon = @MaHoaDon AND TrangThaiThanhToan = N'Chờ thanh toán'
+            `);
+
+        if (updateInv.rowsAffected[0] === 0) {
+            return res.status(200).json({ success: true, message: 'Đã xử lý bởi lượt gọi khác' });
+        }
+
+        // 5) Kích hoạt quyền lợi tương ứng
+        if (inv.Email === 'vanglai@gym.com' || Number(inv.ThoiHanThang) === 0) {
+            // Khách vãng lai mua vé ngày -> Tự ghi Check-in vào phòng tập
+            const guestCard = await pool.request()
+                .input('MaND', sql.Int, inv.MaND_Mua)
+                .query('SELECT TOP 1 MaThe FROM TheHoiVien WHERE MaND = @MaND');
+
+            if (guestCard.recordset.length > 0) {
+                await pool.request()
+                    .input('MaThe', sql.Int, guestCard.recordset[0].MaThe)
+                    .query('INSERT INTO LichSuCheckIn (MaThe, ThoiGianVao) VALUES (@MaThe, GETUTCDATE())');
+            }
+        } else {
+            // Hội viên mua / gia hạn gói tháng -> Tự cấp thẻ mới hoặc cộng dồn ngày
+            const cardRes = await pool.request()
+                .input('MaND', sql.Int, inv.MaND_Mua)
+                .query('SELECT TOP 1 MaThe FROM TheHoiVien WHERE MaND = @MaND');
+
+            if (cardRes.recordset.length > 0) {
+                const maThe = cardRes.recordset[0].MaThe;
+                await pool.request()
+                    .input('MaThe', sql.Int, maThe)
+                    .input('ThoiHanThang', sql.Int, inv.ThoiHanThang)
+                    .query(`
+                        UPDATE TheHoiVien
+                        SET NgayKichHoat = CASE
+                                WHEN NgayHetHan < ${VN_TODAY} THEN ${VN_TODAY}
+                                ELSE NgayKichHoat
+                            END,
+                            NgayHetHan = CASE
+                                WHEN NgayHetHan >= ${VN_TODAY} THEN DATEADD(MONTH, @ThoiHanThang, NgayHetHan)
+                                ELSE DATEADD(MONTH, @ThoiHanThang, ${VN_TODAY})
+                            END,
+                            TrangThai = N'Còn hạn'
+                        WHERE MaThe = @MaThe
+                    `);
+            } else {
+                await pool.request()
+                    .input('MaND', sql.Int, inv.MaND_Mua)
+                    .input('ThoiHanThang', sql.Int, inv.ThoiHanThang)
+                    .query(`
+                        INSERT INTO TheHoiVien (MaND, NgayKichHoat, NgayHetHan, TrangThai)
+                        VALUES (@MaND, ${VN_TODAY}, DATEADD(MONTH, @ThoiHanThang, ${VN_TODAY}), N'Còn hạn')
+                    `);
+            }
+        }
+
+        res.status(200).json({ success: true, message: `Đã xác nhận thanh toán thành công cho đơn GYM${maHoaDon}!` });
+    } catch (err) {
+        console.error('Lỗi Webhook SePay:', err);
+        res.status(500).json({ success: false, error: err.message });
     }
 });
 
