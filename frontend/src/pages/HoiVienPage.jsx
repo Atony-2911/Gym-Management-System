@@ -12,6 +12,12 @@ export default function HoiVienPage() {
   const [card, setCard] = useState(null);
   const [invoices, setInvoices] = useState([]);
   const [checkins, setCheckins] = useState([]);
+  const [ptSummary, setPtSummary] = useState({
+    tongDuocTap: 0,
+    tongDaTap: 0,
+    tongDangCho: 0,
+    tongConLai: 0,
+  });
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('invoices');
 
@@ -24,6 +30,7 @@ export default function HoiVienPage() {
         setCard(data.card || null);
         setInvoices(Array.isArray(data.invoices) ? data.invoices : []);
         setCheckins(Array.isArray(data.checkins) ? data.checkins : []);
+        if (data.ptSummary) setPtSummary(data.ptSummary);
         setLoading(false);
       })
       .catch(() => {
@@ -96,6 +103,32 @@ export default function HoiVienPage() {
                     )}
                   </p>
 
+                  {/* Tổng hợp quyền lợi buổi tập PT */}
+                  <div
+                    style={{
+                      marginTop: '10px',
+                      padding: '10px 14px',
+                      background: '#f8fafc',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '8px',
+                      fontSize: '14px',
+                      color: '#334155',
+                    }}
+                  >
+                    <strong>Quyền lợi tập với PT:</strong>{' '}
+                    Được tập <strong>{ptSummary.tongDuocTap}</strong> | Đã tập{' '}
+                    <strong>{ptSummary.tongDaTap}</strong>
+                    {ptSummary.tongDangCho > 0 && (
+                      <>
+                        {' '}| Đang chờ <strong>{ptSummary.tongDangCho}</strong>
+                      </>
+                    )}{' '}
+                    | Còn lại{' '}
+                    <strong style={{ color: ptSummary.tongConLai > 0 ? '#16a34a' : '#dc2626' }}>
+                      {ptSummary.tongConLai} buổi
+                    </strong>
+                  </div>
+
                   <div style={{ marginTop: '14px' }}>
                     <Link
                       to="/"
@@ -156,6 +189,7 @@ export default function HoiVienPage() {
                       <th style={thTdStyle}>Ngày mua</th>
                       <th style={thTdStyle}>Thanh toán</th>
                       <th style={thTdStyle}>Tổng tiền</th>
+                      <th style={thTdStyle}>Buổi tập PT (Được / Đã / Còn)</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -168,6 +202,29 @@ export default function HoiVienPage() {
                         <td style={thTdStyle}>{hd.PhuongThucThanhToan}</td>
                         <td style={{ ...thTdStyle, color: '#dc2626', fontWeight: 'bold' }}>
                           {Number(hd.TongTien).toLocaleString('vi-VN')} VNĐ
+                        </td>
+                        <td style={thTdStyle}>
+                          {Number(hd.SoBuoiPT || 0) === 0 ? (
+                            <span style={{ color: '#64748b', fontSize: '13px' }}>
+                              Được: 0 | Đã tập: 0 | Còn lại: 0
+                            </span>
+                          ) : (
+                            <div style={{ fontSize: '13px', lineHeight: 1.5 }}>
+                              <div>Được tập: <strong>{hd.SoBuoiPT}</strong> buổi</div>
+                              <div>
+                                Đã tập: <strong>{hd.DaTapPT}</strong> buổi
+                                {hd.DangChoPT > 0 && (
+                                  <span style={{ color: '#d97706' }}> (Đang chờ: {hd.DangChoPT})</span>
+                                )}
+                              </div>
+                              <div>
+                                Còn lại:{' '}
+                                <strong style={{ color: hd.ConLaiPT > 0 ? '#16a34a' : '#dc2626' }}>
+                                  {hd.ConLaiPT} buổi
+                                </strong>
+                              </div>
+                            </div>
+                          )}
                         </td>
                       </tr>
                     ))}
