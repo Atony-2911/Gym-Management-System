@@ -34,28 +34,38 @@ app.get('/api/goitap', async (req, res) => {
     }
 });
 
-// 2. CREATE: Thêm gói tập mới
+// 2. CREATE: Thêm gói tập mới (hỗ trợ SoBuoiPT, mặc định 0)
 app.post('/api/goitap', async (req, res) => {
     try {
-        const { TenGoi, MoTa, GiaTien, ThoiHanThang } = req.body;
+        const { TenGoi, MoTa, GiaTien, ThoiHanThang, SoBuoiPT = 0 } = req.body;
+        const soBuoi = Math.max(0, parseInt(SoBuoiPT, 10) || 0);
         const pool = await getPool();
         await pool.request()
             .input('TenGoi', sql.NVarChar, TenGoi)
             .input('MoTa', sql.NVarChar, MoTa)
             .input('GiaTien', sql.Decimal(18, 0), GiaTien)
             .input('ThoiHanThang', sql.Int, ThoiHanThang)
-            .query('INSERT INTO DanhMucGoiTap (TenGoi, MoTa, GiaTien, ThoiHanThang) VALUES (@TenGoi, @MoTa, @GiaTien, @ThoiHanThang)');
+            .input('SoBuoiPT', sql.Int, soBuoi)
+            .query(`
+                INSERT INTO DanhMucGoiTap (TenGoi, MoTa, GiaTien, ThoiHanThang, SoBuoiPT)
+                VALUES (@TenGoi, @MoTa, @GiaTien, @ThoiHanThang, @SoBuoiPT)
+            `);
         res.status(201).json({ message: 'Thêm gói tập thành công' });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
 });
 
-// 3. UPDATE: Sửa thông tin gói tập theo MaGoi
+// 3. UPDATE: Sửa thông tin gói tập theo MaGoi (giữ nguyên SoBuoiPT cũ nếu không gửi lên)
 app.put('/api/goitap/:id', async (req, res) => {
     try {
         const { id } = req.params;
-        const { TenGoi, MoTa, GiaTien, ThoiHanThang } = req.body;
+        const { TenGoi, MoTa, GiaTien, ThoiHanThang, SoBuoiPT } = req.body;
+        const soBuoi =
+            SoBuoiPT !== undefined && SoBuoiPT !== '' && SoBuoiPT !== null
+                ? Math.max(0, parseInt(SoBuoiPT, 10) || 0)
+                : null;
+
         const pool = await getPool();
         await pool.request()
             .input('MaGoi', sql.Int, id)
@@ -63,7 +73,16 @@ app.put('/api/goitap/:id', async (req, res) => {
             .input('MoTa', sql.NVarChar, MoTa)
             .input('GiaTien', sql.Decimal(18, 0), GiaTien)
             .input('ThoiHanThang', sql.Int, ThoiHanThang)
-            .query('UPDATE DanhMucGoiTap SET TenGoi = @TenGoi, MoTa = @MoTa, GiaTien = @GiaTien, ThoiHanThang = @ThoiHanThang WHERE MaGoi = @MaGoi');
+            .input('SoBuoiPT', sql.Int, soBuoi)
+            .query(`
+                UPDATE DanhMucGoiTap
+                SET TenGoi = @TenGoi,
+                    MoTa = @MoTa,
+                    GiaTien = @GiaTien,
+                    ThoiHanThang = @ThoiHanThang,
+                    SoBuoiPT = COALESCE(@SoBuoiPT, SoBuoiPT)
+                WHERE MaGoi = @MaGoi
+            `);
         res.json({ message: 'Cập nhật gói tập thành công' });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -345,7 +364,7 @@ app.get('/api/letan/checkin-history', async (req, res) => {
 
 // ==================== NGHIỆP VỤ HỘI VIÊN ====================
 
-// 12. Lấy thông tin tổng quan của Hội viên (đồng bộ theo ngày VN)
+// 12. Lấy thông tin tổng quan của Hội viên (kèm thống kê buổi tập PT Được / Đã / Còn lại)
 app.get('/api/hoivien/tongquan/:maND', async (req, res) => {
     try {
         const maND = parseInt(req.params.maND, 10);
@@ -371,15 +390,27 @@ app.get('/api/hoivien/tongquan/:maND', async (req, res) => {
                 ORDER BY MaThe DESC
             `);
 
+        // Lấy danh sách hóa đơn đã thanh toán kèm SoBuoiPT (sắp xếp cũ -> mới để tính FIFO)
         const invoiceRes = await pool.request()
             .input('MaND', sql.Int, maND)
             .query(`
-                SELECT hd.MaHoaDon, gt.TenGoi, gt.ThoiHanThang,
-                       hd.NgayMua, hd.TongTien, hd.PhuongThucThanhToan
+                SELECT hd.MaHoaDon, hd.NgayMua, hd.TongTien, hd.PhuongThucThanhToan,
+                       gt.TenGoi, gt.ThoiHanThang, ISNULL(gt.SoBuoiPT, 0) AS SoBuoiPT
                 FROM HoaDonDangKy hd
                 JOIN DanhMucGoiTap gt ON hd.MaGoi = gt.MaGoi
                 WHERE hd.MaND_Mua = @MaND AND hd.TrangThaiThanhToan = N'Đã thanh toán'
-                ORDER BY hd.MaHoaDon DESC
+                ORDER BY hd.NgayMua ASC, hd.MaHoaDon ASC
+            `);
+
+        // Đếm số buổi PT đã hoàn thành và đang chờ tập của hội viên
+        const ptCountRes = await pool.request()
+            .input('MaND', sql.Int, maND)
+            .query(`
+                SELECT
+                    ISNULL(SUM(CASE WHEN TrangThaiBooking = N'Hoàn thành' THEN 1 ELSE 0 END), 0) AS TongDaTap,
+                    ISNULL(SUM(CASE WHEN TrangThaiBooking = N'Chờ tập' THEN 1 ELSE 0 END), 0) AS TongDangCho
+                FROM DatLichPT
+                WHERE MaND_HoiVien = @MaND
             `);
 
         const checkinRes = await pool.request()
@@ -392,10 +423,48 @@ app.get('/api/hoivien/tongquan/:maND', async (req, res) => {
                 ORDER BY ls.MaCheckIn DESC
             `);
 
+        const tongDaTap = Number(ptCountRes.recordset[0]?.TongDaTap || 0);
+        const tongDangCho = Number(ptCountRes.recordset[0]?.TongDangCho || 0);
+
+        // Phân bổ FIFO: gói mua trước trừ buổi PT trước
+        let remDaTap = tongDaTap;
+        let remDangCho = tongDangCho;
+        let tongDuocTap = 0;
+
+        const invoicesWithPT = invoiceRes.recordset.map((hd) => {
+            const duocTap = Number(hd.SoBuoiPT || 0);
+            tongDuocTap += duocTap;
+
+            const daTap = Math.min(duocTap, remDaTap);
+            remDaTap -= daTap;
+
+            const conSauDaTap = duocTap - daTap;
+            const dangCho = Math.min(conSauDaTap, remDangCho);
+            remDangCho -= dangCho;
+
+            const conLai = duocTap - daTap - dangCho;
+
+            return {
+                ...hd,
+                SoBuoiPT: duocTap,
+                DaTapPT: daTap,
+                DangChoPT: dangCho,
+                ConLaiPT: conLai
+            };
+        }).reverse(); // Đảo ngược lại để hiển thị hóa đơn mới nhất lên đầu bảng
+
+        const ptSummary = {
+            tongDuocTap,
+            tongDaTap,
+            tongDangCho,
+            tongConLai: Math.max(0, tongDuocTap - tongDaTap - tongDangCho)
+        };
+
         res.json({
             card: cardRes.recordset[0] || null,
-            invoices: invoiceRes.recordset,
-            checkins: checkinRes.recordset
+            invoices: invoicesWithPT,
+            checkins: checkinRes.recordset,
+            ptSummary
         });
     } catch (err) {
         res.status(500).json({ error: err.message });
@@ -609,7 +678,7 @@ app.get('/api/datlich/trong', async (req, res) => {
     }
 });
 
-// 18. HỘI VIÊN ĐẶT LỊCH PT
+// 18. HỘI VIÊN ĐẶT LỊCH PT (có kiểm tra hạn thẻ và số buổi PT còn lại)
 app.post('/api/datlich', async (req, res) => {
     try {
         const { MaCaTap, MaND_HoiVien } = req.body;
@@ -628,6 +697,32 @@ app.post('/api/datlich', async (req, res) => {
         if (cardRes.recordset.length === 0) {
             return res.status(400).json({
                 message: 'Bạn cần có thẻ hội viên còn hạn mới được đặt lịch PT! Vui lòng liên hệ Quầy Lễ tân.'
+            });
+        }
+
+        // Kiểm tra số buổi tập PT còn lại từ các gói đã thanh toán
+        const ptQuotaRes = await pool.request()
+            .input('MaND_HoiVien', sql.Int, MaND_HoiVien)
+            .query(`
+                SELECT
+                    ISNULL((
+                        SELECT SUM(ISNULL(gt.SoBuoiPT, 0))
+                        FROM HoaDonDangKy hd
+                        JOIN DanhMucGoiTap gt ON hd.MaGoi = gt.MaGoi
+                        WHERE hd.MaND_Mua = @MaND_HoiVien AND hd.TrangThaiThanhToan = N'Đã thanh toán'
+                    ), 0) AS TongDuocTap,
+                    ISNULL((
+                        SELECT COUNT(*)
+                        FROM DatLichPT
+                        WHERE MaND_HoiVien = @MaND_HoiVien
+                          AND TrangThaiBooking IN (N'Chờ tập', N'Hoàn thành')
+                    ), 0) AS TongDaDung
+            `);
+
+        const { TongDuocTap, TongDaDung } = ptQuotaRes.recordset[0];
+        if (TongDuocTap - TongDaDung <= 0) {
+            return res.status(400).json({
+                message: 'Bạn đã hết số buổi tập với PT! Vui lòng mua hoặc gia hạn gói có tặng buổi PT.'
             });
         }
 
@@ -1086,7 +1181,6 @@ app.post('/api/thanhtoan/tao-qr', async (req, res) => {
         let tenGoi = '';
 
         if (isWalkIn) {
-            // Lấy tài khoản đại diện Khách vãng lai + Gói vé ngày
             const guestRes = await pool.request().query(`
                 SELECT TOP 1 nd.MaND
                 FROM NguoiDung nd
@@ -1122,7 +1216,6 @@ app.post('/api/thanhtoan/tao-qr', async (req, res) => {
             tenGoi = pkgRes.recordset[0].TenGoi;
         }
 
-        // 1) Tạo hóa đơn ở trạng thái "Chờ thanh toán" và lấy ngay MaHoaDon vừa sinh
         const insertRes = await pool.request()
             .input('MaND_Mua', sql.Int, targetMaND)
             .input('MaGoi', sql.Int, targetMaGoi)
@@ -1136,13 +1229,11 @@ app.post('/api/thanhtoan/tao-qr', async (req, res) => {
         const maHoaDon = insertRes.recordset[0].MaHoaDon;
         const maGiaoDich = `GYM${maHoaDon}`;
 
-        // 2) Cập nhật mã nội dung chuyển khoản duy nhất vào hóa đơn
         await pool.request()
             .input('MaHoaDon', sql.Int, maHoaDon)
             .input('MaGiaoDich', sql.VarChar, maGiaoDich)
             .query('UPDATE HoaDonDangKy SET MaGiaoDich = @MaGiaoDich WHERE MaHoaDon = @MaHoaDon');
 
-        // 3) Tạo link ảnh VietQR chuẩn SePay (tự điền STK + Số tiền + Nội dung)
         const qrUrl = `https://qr.sepay.vn/img?acc=${encodeURIComponent(bankAccount)}&bank=${encodeURIComponent(bankCode)}&amount=${giaTien}&des=${encodeURIComponent(maGiaoDich)}&template=compact`;
 
         res.status(201).json({
@@ -1191,7 +1282,6 @@ app.get('/api/thanhtoan/trangthai/:maHoaDon', async (req, res) => {
 // 30. WEBHOOK SEPAY: Tự động nhận biến động số dư BIDV -> chốt hóa đơn -> gia hạn thẻ / check-in
 app.post('/api/sepay/webhook', async (req, res) => {
     try {
-        // 1) Kiểm tra API Key do SePay gửi trong Header Authorization
         const expectedKey = (process.env.SEPAY_API_KEY || '').trim();
         if (expectedKey) {
             const authHeader = String(req.headers['authorization'] || '');
@@ -1203,12 +1293,10 @@ app.post('/api/sepay/webhook', async (req, res) => {
 
         const { transferType, transferAmount, content, description } = req.body;
 
-        // Chỉ xử lý giao dịch tiền vào
         if (transferType && transferType !== 'in') {
             return res.status(200).json({ success: true, message: 'Bỏ qua giao dịch tiền ra' });
         }
 
-        // 2) Tách mã đơn dạng GYM<số> từ nội dung chuyển khoản
         const rawContent = `${content || ''} ${description || ''}`;
         const match = rawContent.match(/GYM(\d+)/i);
         if (!match) {
@@ -1219,7 +1307,6 @@ app.post('/api/sepay/webhook', async (req, res) => {
         const amountReceived = Number(transferAmount || 0);
         const pool = await getPool();
 
-        // 3) Tìm hóa đơn tương ứng trong DB
         const invRes = await pool.request()
             .input('MaHoaDon', sql.Int, maHoaDon)
             .query(`
@@ -1240,12 +1327,10 @@ app.post('/api/sepay/webhook', async (req, res) => {
             return res.status(200).json({ success: true, message: 'Hóa đơn đã được xác nhận trước đó' });
         }
 
-        // Kiểm tra số tiền khách chuyển có đủ giá gói tập không
         if (amountReceived < Number(inv.TongTien)) {
             return res.status(200).json({ success: true, message: 'Số tiền chuyển chưa đủ giá trị hóa đơn' });
         }
 
-        // 4) Cập nhật trạng thái sang Đã thanh toán (chống chạy lặp nếu SePay gọi lại)
         const updateInv = await pool.request()
             .input('MaHoaDon', sql.Int, maHoaDon)
             .query(`
@@ -1258,9 +1343,7 @@ app.post('/api/sepay/webhook', async (req, res) => {
             return res.status(200).json({ success: true, message: 'Đã xử lý bởi lượt gọi khác' });
         }
 
-        // 5) Kích hoạt quyền lợi tương ứng
         if (inv.Email === 'vanglai@gym.com' || Number(inv.ThoiHanThang) === 0) {
-            // Khách vãng lai mua vé ngày -> Tự ghi Check-in vào phòng tập
             const guestCard = await pool.request()
                 .input('MaND', sql.Int, inv.MaND_Mua)
                 .query('SELECT TOP 1 MaThe FROM TheHoiVien WHERE MaND = @MaND');
@@ -1271,7 +1354,6 @@ app.post('/api/sepay/webhook', async (req, res) => {
                     .query('INSERT INTO LichSuCheckIn (MaThe, ThoiGianVao) VALUES (@MaThe, GETUTCDATE())');
             }
         } else {
-            // Hội viên mua / gia hạn gói tháng -> Tự cấp thẻ mới hoặc cộng dồn ngày
             const cardRes = await pool.request()
                 .input('MaND', sql.Int, inv.MaND_Mua)
                 .query('SELECT TOP 1 MaThe FROM TheHoiVien WHERE MaND = @MaND');
